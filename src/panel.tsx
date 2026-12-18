@@ -6924,7 +6924,7 @@ function Logs() {
             tone={read(logLive) ? 'accent' : 'neutral'}
             onPress={() => toggleLogLive(!read(logLive))}
           >
-            Live
+            实时
           </Button>
           <Button
             size="xs"
