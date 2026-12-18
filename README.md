@@ -16,6 +16,10 @@ orca plugin install Auroraol/orca-llm-router-zh@zh-cn
 
 ![Orca 的 LLM Router — 为 Orca 中每个编程智能体提供统一本地端点](assets/cover.jpg)
 
+### 中文界面效果
+
+![Orca LLM Router 简体中文面板效果图](assets/screenshot-zh-overview.png)
+
 **Orca LLM Router** 提供一个统一的本地端点（`1.3.56.1:18080`），把 Orca 中的每个编程智能体连接到你的全部 AI 订阅、API 密钥、免费网页模型和本地服务器。它会实时转换协议、在多个密钥池之间均衡流量，并在上游限流或故障时自动故障转移到备用供应商。
 
 ---
