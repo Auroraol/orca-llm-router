@@ -8,15 +8,11 @@
 [![Free Web Chat](https://img.shields.io/badge/Free%20Web%20Chat-DeepSeek%20%7C%20Qwen-emerald?style=for-the-badge)](#免费网页聊天传输-)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Localhost-green?style=for-the-badge)](#隐私与安全)
 
-### 安装（Orca）
+### 中文界面效果
 
 ```bash
 orca plugin install Auroraol/orca-llm-router-zh@zh-cn
 ```
-
-![Orca 的 LLM Router — 为 Orca 中每个编程智能体提供统一本地端点](assets/screenshot-zh-overview.png)
-
-### 中文界面效果
 
 ![Orca LLM Router 简体中文面板效果图](assets/screenshot-zh-overview.png)
 
