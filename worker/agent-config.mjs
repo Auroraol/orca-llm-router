@@ -15,6 +15,9 @@ const home = (...parts) => join(process.env.HOME || homedir(), ...parts)
 const xdgConfig = (name) => join(process.env.XDG_CONFIG_HOME || home('.config'), name)
 
 export const AGENT_CONFIG_TARGETS = {
+  // Orca's structured Claude sessions read this file instead of running the
+  // launch hook, so publishing the gateway here is what feeds their picker.
+  claude: { settings: home('.claude', 'settings.json') },
   codebuddy: {
     settings: home('.codebuddy', 'settings.json'),
     models: home('.codebuddy', 'models.json')
@@ -175,6 +178,34 @@ export function writeAgentConfigs(config, { base, token, modelIds = [] } = {}) {
     availableModels: modelIds
   }))
   written.push('codebuddy')
+
+  // Claude Code (and Orca's structured Claude sessions) discovers the router's
+  // model list from <base>/v1/models when gateway discovery is on. Publish the
+  // gateway env and point the alias slots at a routable model so the default
+  // pick works instead of 404ing on a stale custom model name.
+  applyJsonEnv(targets.claude.settings, [
+    ['ANTHROPIC_BASE_URL', root],
+    ['ANTHROPIC_API_BASE_URL', root],
+    ['CLAUDE_AGENT_API_BASE_URL', root],
+    ['ANTHROPIC_AUTH_TOKEN', token],
+    ['ANTHROPIC_API_KEY', ''],
+    ['CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', '1'],
+    ['CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT', '1'],
+    ...(first ? [
+      ['ANTHROPIC_MODEL', first],
+      ['ANTHROPIC_DEFAULT_OPUS_MODEL', first],
+      ['ANTHROPIC_DEFAULT_OPUS_MODEL_NAME', first],
+      ['ANTHROPIC_DEFAULT_SONNET_MODEL', first],
+      ['ANTHROPIC_DEFAULT_SONNET_MODEL_NAME', first],
+      ['ANTHROPIC_DEFAULT_HAIKU_MODEL', first],
+      ['ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME', first],
+      ['ANTHROPIC_DEFAULT_FABLE_MODEL', first],
+      ['ANTHROPIC_DEFAULT_FABLE_MODEL_NAME', first],
+      ['ANTHROPIC_SMALL_FAST_MODEL', first],
+      ['CLAUDE_CODE_SUBAGENT_MODEL', first]
+    ] : [])
+  ])
+  written.push('claude')
 
   // Gemini CLI and Qwen Code read an OpenAI-compatible provider from their
   // .env plus a settings.json env block (OmniRoute's setup-gemini / setup-qwen).

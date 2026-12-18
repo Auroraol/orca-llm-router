@@ -114,6 +114,22 @@ test('writes provider + model list into agent config files and restores them', (
   assert.equal(existsSync(AGENT_CONFIG_TARGETS.continue.yaml), false)
 })
 
+test('publishes Claude gateway env into ~/.claude/settings.json and restores it', () => {
+  const claude = AGENT_CONFIG_TARGETS.claude.settings
+  mkdirSync(join(sandbox, '.claude'), { recursive: true })
+  writeFileSync(claude, JSON.stringify({ hooks: { Stop: [] }, env: { ANTHROPIC_BASE_URL: 'https://old.example' } }, null, 2))
+  writeAgentConfigs(null, { base: 'http://127.0.0.1:18080', token: 'orca-router', modelIds: ['demo/one', 'demo/two'] })
+  const settings = JSON.parse(readFileSync(claude, 'utf8'))
+  assert.deepEqual(settings.hooks, { Stop: [] })
+  assert.equal(settings.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:18080')
+  assert.equal(settings.env.ANTHROPIC_AUTH_TOKEN, 'orca-router')
+  assert.equal(settings.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY, '1')
+  assert.equal(settings.env.ANTHROPIC_MODEL, 'demo/one')
+  assert.equal(settings.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'demo/one')
+  restoreAgentConfigs()
+  assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')), { hooks: { Stop: [] }, env: { ANTHROPIC_BASE_URL: 'https://old.example' } })
+})
+
 test('a changed model list refreshes the published config in place', () => {
   const aider = AGENT_CONFIG_TARGETS.aider.yaml
   writeAgentConfigs(null, { base: 'http://127.0.0.1:18080', token: 't', modelIds: ['demo/old'] })
