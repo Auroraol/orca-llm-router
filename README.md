@@ -14,7 +14,7 @@
 orca plugin install Auroraol/orca-llm-router-zh@zh-cn
 ```
 
-![Orca 的 LLM Router — 为 Orca 中每个编程智能体提供统一本地端点](assets/cover.jpg)
+![Orca 的 LLM Router — 为 Orca 中每个编程智能体提供统一本地端点](assets/screenshot-zh-overview.png)
 
 ### 中文界面效果
 
