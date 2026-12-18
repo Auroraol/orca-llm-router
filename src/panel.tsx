@@ -4143,7 +4143,9 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
               </>
             ) : (
               <Row gap="xs" align="center">
-                <Text size="xs" muted>模型</Text>
+                <Box shrink={false}>
+                  <Text size="xs" muted>模型</Text>
+                </Box>
                 <Box grow minWidth={0}>
                   <Text size="xs" truncate>
                     {models.slice(0, 6).join(', ')}
