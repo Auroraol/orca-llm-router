@@ -57,7 +57,7 @@
     "panels": [
       {
         "id": "router",
-        "title": "Orca LLM Router",
+        "title": "Orca LLM Router 模型路由",
         "icon": "zap",
         "entry": "src/panel.tsx",
         "ui": "components"
@@ -66,23 +66,23 @@
     "commands": [
       {
         "id": "router.status",
-        "title": "Orca LLM Router: gateway status"
+        "title": "Orca LLM Router：网关状态"
       },
       {
         "id": "router.start",
-        "title": "Orca LLM Router: start sidecar"
+        "title": "Orca LLM Router：启动侧车"
       },
       {
         "id": "router.stop",
-        "title": "Orca LLM Router: stop sidecar"
+        "title": "Orca LLM Router：停止侧车"
       },
       {
         "id": "router.restart",
-        "title": "Orca LLM Router: restart sidecar"
+        "title": "Orca LLM Router：重启侧车"
       },
       {
         "id": "router.test",
-        "title": "Orca LLM Router: test providers"
+        "title": "Orca LLM Router：测试供应商"
       }
     ],
     "hooks": [
@@ -101,29 +101,29 @@
         "text": "router:18080",
         "icon": "zap",
         "tone": "neutral",
-        "tooltip": "Orca LLM Router sidecar",
+        "tooltip": "Orca LLM Router 侧车",
         "command": "router.status"
       }
     ],
     "settings": [
       {
         "key": "enabled",
-        "title": "Route agent traffic",
-        "description": "When on, every enabled agent Orca launches is pointed at the sidecar. Turn individual agents off in the Agents tab.",
+        "title": "路由智能体流量",
+        "description": "开启后，Orca 启动的每个已启用智能体都会指向侧车。可在“智能体”页单独关闭某个智能体。",
         "type": "boolean",
         "default": true
       },
       {
         "key": "routeOutsideOrca",
-        "title": "Also route Codex and OpenCode outside Orca",
-        "description": "Off by default. When on, the router writes its provider into both global Codex (~/.codex/config.toml) and OpenCode (~/.config/opencode/opencode.jsonc) configs. Independently, the Codex and OpenCode toggles in the Agents tab publish the provider to that tool's global config, so Orca's agent sessions and plain terminal sessions see the same models. Entries are removed when the router stops or the relevant switch is turned off.",
+        "title": "同时路由 Orca 外的 Codex 和 OpenCode",
+        "description": "默认关闭。开启后，路由器会把其供应商配置写入全局 Codex（~/.codex/config.toml）和 OpenCode（~/.config/opencode/opencode.jsonc）配置。此外，“智能体”页中的 Codex 和 OpenCode 开关也会把供应商发布到对应工具的全局配置，使 Orca 智能体会话与普通终端会话看到相同的模型。路由器停止或关闭相应开关时会移除这些条目。",
         "type": "boolean",
         "default": false
       },
       {
         "key": "port",
-        "title": "Sidecar port",
-        "description": "Local port the gateway listens on. 18080 by default.",
+        "title": "侧车端口",
+        "description": "网关监听的本地端口。默认 18080。",
         "type": "integer",
         "minimum": 1024,
         "maximum": 65535,
@@ -131,15 +131,15 @@
       },
       {
         "key": "bindHost",
-        "title": "Sidecar host",
-        "description": "Bind address. Keep 127.0.0.1 unless other machines must reach the gateway.",
+        "title": "侧车主机",
+        "description": "绑定地址。除非其他机器需要访问网关，否则保持 127.0.0.1。",
         "type": "string",
         "default": "127.0.0.1"
       },
       {
         "key": "timeoutMs",
-        "title": "Upstream timeout (ms)",
-        "description": "Per-request ceiling for one upstream attempt, including long streams. 600000 keeps 10-minute streams alive.",
+        "title": "上游超时（毫秒）",
+        "description": "单次上游尝试的请求超时上限，包括长流式响应。600000 可支持 10 分钟流。",
         "type": "integer",
         "minimum": 1000,
         "maximum": 3600000,
@@ -147,8 +147,8 @@
       },
       {
         "key": "retries",
-        "title": "Retries per upstream",
-        "description": "Retries after 429, 5xx and network errors before falling over to the next model in the chain.",
+        "title": "每个上游的重试次数",
+        "description": "遇到 429、5xx 和网络错误后，在切换到链中下一个模型前重试的次数。",
         "type": "integer",
         "minimum": 0,
         "maximum": 10,
@@ -156,8 +156,8 @@
       },
       {
         "key": "baseDelayMs",
-        "title": "Retry backoff base (ms)",
-        "description": "Exponential backoff starts at this delay; a positive Retry-After wins.",
+        "title": "重试退避基数（毫秒）",
+        "description": "指数退避从此延迟开始；服务端返回正数 Retry-After 时以它为准。",
         "type": "integer",
         "minimum": 0,
         "maximum": 30000,
