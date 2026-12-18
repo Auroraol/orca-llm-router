@@ -63,24 +63,26 @@ orca plugin install Auroraol/orca-llm-router-zh@zh-cn
 
 受企业级 AI 网关启发，Orca LLM Router 允许你构建分层回退链，在保证智能体 100% 可用的同时大幅降低 Token 费用：
 
-```text
-┌─────────────────────────────────────────────────────────────┐
-│  第 1 层：免费网页账号（DeepSeek Web、Qwen Web）             │ ──► $0 成本
-└──────────────────────────────┬──────────────────────────────┘
-                               │（限流或故障时）
-┌──────────────────────────────▼──────────────────────────────┐
-│  第 2 层：固定费率订阅与编程套餐                             │ ──► 零增量费用
-│  （OpenCode Go、小米 MiMo、Kimi 编程套餐）                  │
-└──────────────────────────────┬──────────────────────────────┘
-                               │（配额耗尽时）
-┌──────────────────────────────▼──────────────────────────────┐
-│  第 3 层：按量付费高速模型（API 密钥）                       │ ──► 最高速度
-│  （DeepSeek API、Gemini 2.5 Flash、Claude 3.5 Sonnet）      │
-└──────────────────────────────┬──────────────────────────────┘
-                               │（网络故障 / 离线时）
-┌──────────────────────────────▼──────────────────────────────┐
-│  第 4 层：本地与自托管回退（Ollama、LM Studio）              │ ──► 100% 离线私密
-└─────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    L1["第 1 层：免费网页账号<br/>DeepSeek Web、Qwen Web<br/>──► $0 成本"]
+    L2["第 2 层：固定费率订阅与编程套餐<br/>OpenCode Go、小米 MiMo、Kimi 编程套餐<br/>──► 零增量费用"]
+    L3["第 3 层：按量付费高速模型（API 密钥）<br/>DeepSeek API、Gemini 2.5 Flash、Claude 3.5 Sonnet<br/>──► 最高速度"]
+    L4["第 4 层：本地与自托管回退<br/>Ollama、LM Studio<br/>──► 100% 离线私密"]
+
+    L1 -->|限流或故障时| L2
+    L2 -->|配额耗尽时| L3
+    L3 -->|网络故障 / 离线时| L4
+
+    classDef l1 fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    classDef l2 fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    classDef l3 fill:#fff3e0,stroke:#ef6c00,color:#e65100
+    classDef l4 fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
+
+    class L1 l1
+    class L2 l2
+    class L3 l3
+    class L4 l4
 ```
 
 当上游返回 `429 Too Many Requests`、`503 Service Unavailable` 或意外超时时，编程智能体不会停止或丢失上下文。路由器会自动降级或横向切换到下一个健康的供应商！
@@ -138,6 +140,8 @@ orca plugin install Auroraol/orca-llm-router-zh@zh-cn
 
 ### 第 4 步：运行任意智能体
 在 Orca 中启动你常用的编程智能体（`claude`、`codex`、`opencode` 等）。它会自动连接到网关 — 无需额外设置。
+
+> **同时使用 Claude Code 和 cc-switch 时注意**：本插件把网关地址和模型发现配置写入 `~/.claude/settings.json` 的 `env`。如果 cc-switch 也在管理这个文件，它切换方案时会把 `ANTHROPIC_BASE_URL` / `ANTHROPIC_MODEL` 改回自己的值，导致 Claude 又走旧供应商、模型选择器也看不到路由器里的模型。请关闭 cc-switch 对 Claude 的管理，或在 cc-switch 中新增一个指向网关的方案：`ANTHROPIC_BASE_URL=http://127.0.0.1:18080`、`ANTHROPIC_AUTH_TOKEN=orca-router`、`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`（不要写死 `ANTHROPIC_MODEL`）。
 
 ---
 
