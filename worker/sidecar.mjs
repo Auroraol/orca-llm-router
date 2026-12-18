@@ -264,7 +264,7 @@ const MAX_WINDOW_ENTRIES = 5000
 const RUNTIME_PERSIST_THROTTLE_MS = 5000
 const RUNTIME_STATE_VERSION = 1
 
-const slug = (value) => String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9-_]+/g, '-')
+const slug = (value) => String(value ?? '').trim().toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '')
 
 // Route names are selectors agents send verbatim, so they keep their
 // case and punctuation. Only provider names are slugged.
@@ -580,7 +580,7 @@ export function normalizeProvider(provider) {
     ...(key.forwardClientAuth ? { forwardClientAuth: true } : {})
   }))
   const normalized = {
-    name: slug(provider.name),
+    name: slug(provider.name) || slug(provider.displayName ?? '') || 'provider',
     displayName: provider.displayName ?? provider.name,
     baseUrl,
     endpoints: endpoints ?? (baseUrl ? [{ baseUrl, protocols: protocols.map(mapLegacyProtocol) }] : []),
@@ -641,7 +641,15 @@ export function normalizeConfig(input) {
   if (Array.isArray(source.upstreams) && !Array.isArray(source.providers)) {
     providers = migrateLegacyUpstreams(source.upstreams)
   } else if (Array.isArray(providers)) {
-    providers = providers.map(normalizeProvider)
+    const seenNames = new Set()
+    providers = providers.map((provider) => {
+      const normalized = normalizeProvider(provider)
+      let name = normalized.name
+      let suffix = 2
+      while (seenNames.has(name)) name = `${normalized.name}-${suffix++}`
+      seenNames.add(name)
+      return name === normalized.name ? normalized : { ...normalized, name }
+    })
   }
   // Version gate: v3 stores `routes` (the failover unit) and `policies`
   // (global request matchers). Legacy configs (version < 3) used `routes`
