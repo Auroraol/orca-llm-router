@@ -350,7 +350,7 @@ function findPreset(id: string) {
 
 function presetDescription(preset: ProviderPreset | undefined) {
   if (!preset) return '选择供应商预设，将自动填入 Base URL、协议和默认模型。'
-  return `${preset.baseUrl} · ${preset.capabilities.map(friendlyProtocol).join(', ') || 'custom protocols'}`
+  return `${preset.baseUrl} · ${preset.capabilities.map(friendlyProtocol).join(', ') || '自定义协议'}`
 }
 
 function friendlyProtocol(capability: string) {
@@ -459,7 +459,7 @@ async function refreshUsage(targetWindow?: UsageWindow) {
       set(usageTimeWindow, targetWindow)
     }
   } catch (cause) {
-    set(error, `Usage refresh failed: ${(cause as Error).message}`)
+    set(error, `刷新用量失败：${(cause as Error).message}`)
   } finally {
     set(usageRefreshing, false)
   }
@@ -491,7 +491,7 @@ async function refresh() {
     set(usage, metrics)
     set(presetList, presets.presets)
   } catch (cause) {
-    set(error, `Status failed: ${(cause as Error).message}`)
+    set(error, `获取状态失败：${(cause as Error).message}`)
   } finally {
     set(loaded, true)
     void refreshKeyQuotas()
@@ -506,7 +506,7 @@ async function mutate(name: 'router.start' | 'router.stop' | 'router.restart') {
     set(message, name === 'router.stop' ? '网关已停止。' : '网关运行中。')
     await refresh()
   } catch (cause) {
-    set(error, `${name.replace('router.', '')} failed: ${(cause as Error).message}`)
+    set(error, `操作 ${name.replace('router.', '')} 失败：${(cause as Error).message}`)
   }
 }
 
@@ -529,17 +529,17 @@ async function saveGatewayPort() {
       const result = await plugin.request('router.restart', {})
       await refresh()
       if (!result.running) {
-        set(error, `Gateway did not start on port ${next}; the port may be in use.`)
+        set(error, `网关未能在端口 ${next} 启动，端口可能已被占用。`)
         return
       }
-      set(message, `Gateway restarted on port ${next}.`)
+      set(message, `网关已在端口 ${next} 重启。`)
     } else {
       await refresh()
-      set(message, `Gateway port set to ${next}.`)
+      set(message, `网关端口已设为 ${next}。`)
     }
     set(editingPort, false)
   } catch (cause) {
-    set(error, `Port change failed: ${(cause as Error).message}`)
+    set(error, `修改端口失败：${(cause as Error).message}`)
   } finally {
     set(savingPort, false)
   }
@@ -555,15 +555,15 @@ async function testProviders() {
     const fastest = results
       .filter((result) => result.ok && Number.isFinite(result.latencyMs))
       .sort((a, b) => a.latencyMs - b.latencyMs)[0]
-    const fastestNote = fastest ? ` · fastest ${fastest.provider} ${fastest.latencyMs}ms` : ''
+    const fastestNote = fastest ? ` · 最快 ${fastest.provider} ${fastest.latencyMs}ms` : ''
     set(
       message,
       down.length
-        ? `Unreachable: ${down.map((result) => `${result.provider}${result.message ? ` (${result.message})` : ''}`).join(', ')}`
-        : `${results.length} provider${results.length === 1 ? '' : 's'} reachable${fastestNote}`
+        ? `不可达：${down.map((result) => `${result.provider}${result.message ? `（${result.message}）` : ''}`).join('、')}`
+        : `${results.length} 个供应商可达${fastestNote}`
     )
   } catch (cause) {
-    set(error, `Connectivity test failed: ${(cause as Error).message}`)
+    set(error, `连通性测试失败：${(cause as Error).message}`)
   }
 }
 
@@ -575,10 +575,10 @@ async function testProvider(name: string) {
     await refresh()
     const result = results[0]
     set(message, result?.ok
-      ? `${name} is reachable (${result.latencyMs ?? '—'}ms)`
-      : `${name} failed${result?.status ? ` (HTTP ${result.status})` : ''}${result?.message ? `: ${result.message}` : ''}`)
+      ? `${name} 可连通（${result.latencyMs ?? '—'}ms）`
+      : `${name} 连接失败${result?.status ? `（HTTP ${result.status}）` : ''}${result?.message ? `：${result.message}` : ''}`)
   } catch (cause) {
-    set(error, `Test failed: ${(cause as Error).message}`)
+    set(error, `测试失败：${(cause as Error).message}`)
   }
 }
 
@@ -618,7 +618,7 @@ async function saveConfig(mutator: (next: RouterConfig) => void) {
     await refresh()
     return true
   } catch (cause) {
-    set(error, `Save failed: ${(cause as Error).message}`)
+    set(error, `保存失败：${(cause as Error).message}`)
     return false
   }
 }
@@ -650,9 +650,9 @@ async function addPresetProvider() {
     try {
       added = await addDraftKeys(result.provider, read(presetKeys), existingSecretNames())
     } catch (cause) {
-      set(error, `Provider saved, but a key failed: ${(cause as Error).message}`)
+      set(error, `供应商已保存，但密钥保存失败：${(cause as Error).message}`)
     }
-    set(message, `Added provider ${result.provider}${added ? ` with ${added} key${added === 1 ? '' : 's'}` : ''}`)
+    set(message, `已添加供应商“${result.provider}”${added ? `，并保存 ${added} 个密钥` : ''}`)
     set(presetId, '')
     set(presetName, '')
     set(presetKeys, [blankKeyDraft()])
@@ -661,7 +661,7 @@ async function addPresetProvider() {
     closeModelPicker()
     await refresh()
   } catch (cause) {
-    set(error, `Add provider failed: ${(cause as Error).message}`)
+    set(error, `添加供应商失败：${(cause as Error).message}`)
   }
 }
 
@@ -697,7 +697,7 @@ async function addCustomProvider() {
   try {
     added = await addDraftKeys(name, read(customKeys), existingSecretNames())
   } catch (cause) {
-    set(error, `Provider saved, but a key failed: ${(cause as Error).message}`)
+    set(error, `供应商已保存，但密钥保存失败：${(cause as Error).message}`)
   }
   // The Edit form carries a Usage source group too, so save a connector here
   // when the user filled one in.
@@ -725,7 +725,7 @@ async function addCustomProvider() {
       set(error, '用量来源未保存：请检查端点和指标 JSON')
     }
   }
-  set(message, `Added provider ${name}${added ? ` with ${added} key${added === 1 ? '' : 's'}` : ''}`)
+  set(message, `已添加供应商“${name}”${added ? `，并保存 ${added} 个密钥` : ''}`)
   set(customName, '')
   set(customEndpoints, [{ baseUrl: '', protocols: ['openai'] }])
   set(customModels, '')
@@ -765,7 +765,7 @@ async function addDraftKeys(providerName: string, drafts: KeyDraft[], taken: Set
       parsedLimits.push(parsed as Record<string, unknown>)
     } catch (cause) {
       throw new Error(
-        `Key ${rows[index].position + 1} limits must be a JSON object like {"rpm":60,"rpd":1000} (${(cause as Error).message})`
+        `密钥 ${rows[index].position + 1} 的限制必须是 JSON 对象，例如 {"rpm":60,"rpd":1000}（${(cause as Error).message}）`
       )
     }
   }
@@ -796,10 +796,10 @@ async function submitKeyDrafts(providerName: string) {
     const added = await addDraftKeys(providerName, drafts, existingSecretNames())
     set(keyDrafts, [])
     set(keyFormFor, '')
-    set(message, `Saved ${added} key${added === 1 ? '' : 's'} to ${providerName}`)
+    set(message, `已为“${providerName}”保存 ${added} 个密钥`)
     await refresh()
   } catch (cause) {
-    set(error, `Key failed: ${(cause as Error).message}`)
+    set(error, `密钥保存失败：${(cause as Error).message}`)
   }
 }
 
@@ -843,7 +843,7 @@ async function updateProviderKey(
     await refresh()
     return true
   } catch (cause) {
-    set(error, `Key update failed: ${(cause as Error).message}`)
+    set(error, `密钥更新失败：${(cause as Error).message}`)
     return false
   }
 }
@@ -853,10 +853,10 @@ async function removeProviderKey(providerName: string, secretKey: string) {
   set(message, '')
   try {
     await plugin.request('router.key.remove', { provider: providerName, secretKey })
-    set(message, `Removed key from ${providerName}`)
+    set(message, `已从“${providerName}”移除密钥`)
     await refresh()
   } catch (cause) {
-    set(error, `Remove key failed: ${(cause as Error).message}`)
+    set(error, `移除密钥失败：${(cause as Error).message}`)
   }
 }
 
@@ -891,7 +891,7 @@ async function openKeyValueEdit(providerName: string, secretKey: string) {
     set(keyEditValueOpen, true)
   } catch (cause) {
     if (read(keyEditFor) !== token) return
-    set(error, `Edit key failed: ${(cause as Error).message}`)
+    set(error, `编辑密钥失败：${(cause as Error).message}`)
   } finally {
     set(keyEditValueLoading, false)
   }
@@ -906,7 +906,7 @@ async function saveKeyEdit(providerName: string, secretKey: string) {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('应为 JSON 对象')
       limits = parsed as Record<string, unknown>
     } catch (cause) {
-      set(error, `Key limits must be a JSON object like {"rpm":60,"rpd":1000} (${(cause as Error).message})`)
+      set(error, `密钥限制必须是 JSON 对象，例如 {"rpm":60,"rpd":1000}（${(cause as Error).message}）`)
       return
     }
   }
@@ -920,7 +920,7 @@ async function saveKeyEdit(providerName: string, secretKey: string) {
   })
   if (saved) {
     closeKeyEdit()
-    set(message, `Saved key options for ${providerName}`)
+    set(message, `已保存“${providerName}”的密钥选项`)
   }
 }
 
@@ -935,7 +935,7 @@ async function saveKeyValueEdit(providerName: string, secretKey: string) {
   if (saved) {
     set(keyEditValue, '')
     set(keyEditValueOpen, false)
-    set(message, `Updated API key for ${providerName}`)
+    set(message, `已更新“${providerName}”的 API 密钥`)
   }
 }
 
@@ -943,7 +943,7 @@ async function saveKeyValueEdit(providerName: string, secretKey: string) {
 // copying reads the encrypted value from Orca's secret store on demand.
 async function providerKeyValue(secretKey: string) {
   const value = await secrets.get(secretKey)
-  if (!value) throw new Error(`no stored value for ${secretKey}`)
+  if (!value) throw new Error(`密钥 ${secretKey} 没有已保存的值`)
   return value
 }
 
@@ -972,9 +972,9 @@ async function copyProviderKey(secretKey: string) {
   try {
     const value = await providerKeyValue(secretKey)
     await copyText(value)
-    set(message, `Copied ${secretKey} to the clipboard.`)
+    set(message, `已复制 ${secretKey} 到剪贴板。`)
   } catch (cause) {
-    set(error, `Copy key failed: ${(cause as Error).message}`)
+    set(error, `复制密钥失败：${(cause as Error).message}`)
   }
 }
 
@@ -988,10 +988,10 @@ async function discover(name: string) {
     openModelPicker(`provider:${name}`, result.models, knownIds)
     set(
       message,
-      `Found ${result.models.length} model${result.models.length === 1 ? '' : 's'} for ${name}. Pick which to save.`
+      `为“${name}”找到 ${result.models.length} 个模型，请选择要保存的模型。`
     )
   } catch (cause) {
-    set(error, `Fetch models failed: ${(cause as Error).message}`)
+    set(error, `获取模型失败：${(cause as Error).message}`)
   } finally {
     set(fetchingModels, false)
   }
@@ -1054,7 +1054,7 @@ function applyPickedModelsTo(target: Atom<string>, label: string) {
   set(error, '')
   set(target, next.map((id) => lineById.get(id) ?? id).join('\n'))
   closeModelPicker()
-  set(message, `${label}: ${next.length} model${next.length === 1 ? '' : 's'}`)
+  set(message, `${label}：${next.length} 个模型`)
 }
 
 // Save the selected fetched models as the provider's endpoint list. Models the
@@ -1064,7 +1064,7 @@ function applyPickedModelsTo(target: Atom<string>, label: string) {
 async function savePickedModels(name: string) {
   const cfg = configProvider(name)
   if (!cfg) {
-    set(error, `Provider ${name} no longer exists`)
+    set(error, `供应商“${name}”已不存在`)
     return
   }
   const choices = read(modelPickerChoices)
@@ -1092,7 +1092,7 @@ async function savePickedModels(name: string) {
     })
     if (!saved) return
     closeModelPicker()
-    set(message, `Saved ${ids.length} model${ids.length === 1 ? '' : 's'} for ${name}`)
+    set(message, `已为“${name}”保存 ${ids.length} 个模型`)
   } finally {
     set(modelPickerSaving, false)
   }
@@ -1130,13 +1130,11 @@ async function fetchAllModels() {
     set(
       message,
       choices.length
-        ? `Found ${choices.length} model${choices.length === 1 ? '' : 's'} across ${reached} provider${
-            reached === 1 ? '' : 's'
-          }. Pick which to make available.`
+        ? `在 ${reached} 个供应商中找到 ${choices.length} 个模型。请选择要启用的模型。`
         : '没有供应商返回模型。'
     )
   } catch (cause) {
-    set(error, `Search models failed: ${(cause as Error).message}`)
+    set(error, `搜索模型失败：${(cause as Error).message}`)
   } finally {
     set(globalModelsFetching, false)
   }
@@ -1199,7 +1197,7 @@ async function saveGlobalModels() {
     set(globalModelsOpen, false)
     set(globalModelChoices, [])
     set(globalModelErrors, [])
-    set(message, `Made ${selected.length} model${selected.length === 1 ? '' : 's'} available.`)
+    set(message, `已启用 ${selected.length} 个模型。`)
   } finally {
     set(globalModelsSaving, false)
   }
@@ -1240,11 +1238,11 @@ async function fetchRouteModels() {
     set(
       message,
       fetched.length
-        ? `Found ${total} models; ${fetched.length} not saved yet — tick them to add and save.`
-        : `Found ${total} models, all already available${failed ? ` (${failed} provider(s) unreachable)` : ''}.`
+        ? `找到 ${total} 个模型，其中 ${fetched.length} 个尚未保存 — 勾选即可添加并保存。`
+        : `找到 ${total} 个模型，全部已可用${failed ? `（${failed} 个供应商不可达）` : ''}。`
     )
   } catch (cause) {
-    set(error, `Search models failed: ${(cause as Error).message}`)
+    set(error, `搜索模型失败：${(cause as Error).message}`)
   } finally {
     set(globalModelsFetching, false)
   }
@@ -1313,9 +1311,9 @@ async function fetchCustomModels() {
       ...(keyValue ? { value: keyValue } : {})
     })
     openModelPicker('custom', result.models, modelTextIds(read(customModels)))
-    set(message, `Found ${result.models.length} model${result.models.length === 1 ? '' : 's'}. Pick which to save.`)
+    set(message, `找到 ${result.models.length} 个模型，请选择要保存的模型。`)
   } catch (cause) {
-    set(error, `Fetch models failed: ${(cause as Error).message}`)
+    set(error, `获取模型失败：${(cause as Error).message}`)
   } finally {
     set(fetchingModels, false)
   }
@@ -1332,10 +1330,10 @@ async function fetchEditModels(name: string) {
     openModelPicker(`edit:${name}`, result.models, modelTextIds(read(providerEditModels)))
     set(
       message,
-      `Found ${result.models.length} model${result.models.length === 1 ? '' : 's'} for ${name}. Pick which to save.`
+      `为“${name}”找到 ${result.models.length} 个模型，请选择要保存的模型。`
     )
   } catch (cause) {
-    set(error, `Fetch models failed: ${(cause as Error).message}`)
+    set(error, `获取模型失败：${(cause as Error).message}`)
   } finally {
     set(fetchingModels, false)
   }
@@ -1418,7 +1416,7 @@ async function fetchUsage(name: string) {
       lastKeyQuotaRefresh = Date.now()
       set(usageNote, {
         provider: name,
-        text: `Detected ${usageMeterSummary(probe.meters)} from ${probe.endpoint}. Save it to keep it.`,
+        text: `已从 ${probe.endpoint} 检测到 ${usageMeterSummary(probe.meters)}，点击保存以保留。`,
         tone: 'success'
       })
       return
@@ -1428,12 +1426,12 @@ async function fetchUsage(name: string) {
       provider: name,
       text: probe.reason === 'no-keys'
         ? '添加密钥以读取供应商用量。'
-        : `No usage source found${tried ? ` after trying ${tried} endpoint${tried === 1 ? '' : 's'}` : ''}.`,
+        : `未找到用量来源${tried ? `（已尝试 ${tried} 个端点）` : ''}。`,
       tone: 'neutral',
       action: probe.reason === 'no-keys' ? undefined : 'configure'
     })
   } catch (cause) {
-    set(usageNote, { provider: name, text: `Usage failed: ${(cause as Error).message}`, tone: 'danger' })
+    set(usageNote, { provider: name, text: `获取用量失败：${(cause as Error).message}`, tone: 'danger' })
   } finally {
     set(usageBusy, '')
   }
@@ -1618,7 +1616,7 @@ async function saveUsageSource(name: string) {
     await fetchUsage(name)
     set(message, '用量来源已保存')
   } catch (cause) {
-    set(error, `Usage source failed: ${(cause as Error).message}`)
+    set(error, `用量来源保存失败：${(cause as Error).message}`)
   }
 }
 
@@ -1631,7 +1629,7 @@ async function clearUsageSource(name: string) {
     await refresh()
     set(usageNote, { provider: name, text: '用量来源已移除。', tone: 'neutral' })
   } catch (cause) {
-    set(error, `Usage source failed: ${(cause as Error).message}`)
+    set(error, `用量来源保存失败：${(cause as Error).message}`)
   }
 }
 
@@ -1649,7 +1647,7 @@ async function saveDetectedUsage(name: string) {
     await fetchUsage(name)
     set(message, '用量来源已保存')
   } catch (cause) {
-    set(error, `Usage source failed: ${(cause as Error).message}`)
+    set(error, `用量来源保存失败：${(cause as Error).message}`)
   }
 }
 
@@ -1697,7 +1695,7 @@ async function saveProviderEdit(name: string) {
   })
   if (saved) {
     set(providerEditFor, '')
-    set(message, `Updated provider ${name}`)
+    set(message, `已更新供应商“${name}”`)
   }
 }
 
@@ -1810,7 +1808,7 @@ function previewChain(
     seen.add(`${primary.provider}/${primary.model}`)
     targets.push(primary)
     if (disabled.has(primary.provider)) {
-      warnings.push({ entry: primaryModel, message: `${primary.provider} is disabled; requests will not reach it.` })
+      warnings.push({ entry: primaryModel, message: `${primary.provider} 已停用，请求不会到达它。` })
     }
   }
 
@@ -1824,15 +1822,15 @@ function previewChain(
     if (row.provider !== ANY_PROVIDER) {
       const provider = byName.get(row.provider)
       if (!provider) {
-        warnings.push({ entry, message: `Provider "${row.provider}" is not configured; this target is skipped.` })
+        warnings.push({ entry, message: `供应商“${row.provider}”尚未配置，该目标会被跳过。` })
       } else {
         if (disabled.has(row.provider)) {
-          warnings.push({ entry, message: `${provider.displayName || provider.name} is disabled.` })
+          warnings.push({ entry, message: `${provider.displayName || provider.name} 已停用。` })
         }
         if (model && !(provider.models ?? []).includes(model)) {
           warnings.push({
             entry,
-            message: `"${model}" is not in ${provider.displayName || provider.name}'s model list. It will still be sent.`
+            message: `“${model}”不在 ${provider.displayName || provider.name} 的模型列表中，但仍会照常发送。`
           })
         }
       }
@@ -1842,11 +1840,11 @@ function previewChain(
         if (!byName.has(model.slice(0, slash))) {
           warnings.push({
             entry,
-            message: `Provider "${model.slice(0, slash)}" is not configured; this target is skipped.`
+            message: `供应商“${model.slice(0, slash)}”尚未配置，该目标会被跳过。`
           })
         }
       } else if (!aliasMap[model] && !list.some((provider) => !disabled.has(provider.name) && (provider.models ?? []).includes(model))) {
-        warnings.push({ entry, message: `No provider lists "${model}"; this target is skipped.` })
+        warnings.push({ entry, message: `没有供应商包含“${model}”，该目标会被跳过。` })
       }
     }
 
@@ -1931,7 +1929,7 @@ function routeTargetsFromRows(rows: ChainRow[]): ModelTarget[] {
 function routeTargetWarnings(rows: ChainRow[]): string[] {
   return rows
     .filter((row) => row.provider !== ANY_PROVIDER && row.provider && !row.model.trim())
-    .map((row) => `${row.provider}/ has no model; choose one or remove the target.`)
+    .map((row) => `${row.provider}/ 缺少模型；请选择一个模型或移除该目标。`)
 }
 
 function chainRowTarget(row: ChainRow): ModelTarget {
@@ -2000,7 +1998,7 @@ async function saveRoute() {
   }
   const rows = read(routeTargets)
   if (routeTargetWarnings(rows).length) {
-    set(error, routeTargetWarnings(rows).join(' ') || 'Choose a model for every target')
+    set(error, routeTargetWarnings(rows).join(' ') || '请为每个目标选择模型')
     return
   }
   const targets = routeTargetsFromRows(rows)
@@ -2048,7 +2046,7 @@ async function saveRoute() {
   })
   if (saved) {
     resetRouteForm()
-    set(message, `Saved route ${name}`)
+    set(message, `已保存路由“${name}”`)
   }
 }
 
@@ -2083,7 +2081,7 @@ async function removeRoute(name: string) {
   })
   if (!saved) return
   if (read(routeEditName) === name) resetRouteForm()
-  set(message, `Deleted route ${name}`)
+  set(message, `已删除路由“${name}”`)
 }
 
 async function addPolicy() {
@@ -2092,7 +2090,7 @@ async function addPolicy() {
   const field = read(policyField).trim()
   const value = read(policyValue)
   if (!matchAll && (!field || !value)) {
-    set(error, 'Policy needs a condition field and a value (or enable "匹配所有请求")')
+    set(error, '策略需要条件字段和值（或启用“匹配所有请求”）')
     return
   }
 
@@ -2107,21 +2105,21 @@ async function addPolicy() {
     const operation = draft.operation || 'set'
     if (!key) {
       if (draft.value.trim() || draft.match.trim()) {
-        set(error, `Rewrite ${index + 1} needs a path`)
+        set(error, `第 ${index + 1} 条重写缺少路径`)
         return
       }
       continue
     }
     const needsValue = operation !== 'delete'
     if (needsValue && !draft.value.trim()) {
-      set(error, `Rewrite ${index + 1} needs a value`)
+      set(error, `第 ${index + 1} 条重写缺少值`)
       return
     }
     const rewrite: PolicyRewrite = { key, operation: operation as PolicyRewrite['operation'] }
     if (needsValue) rewrite.value = parseMaybe(draft.value)
     if (operation === 'array-replace') {
       if (!draft.match.trim()) {
-        set(error, `Rewrite ${index + 1} needs a match value`)
+        set(error, `第 ${index + 1} 条重写缺少匹配值`)
         return
       }
       rewrite.match = parseMaybe(draft.match)
@@ -2268,14 +2266,14 @@ async function createClientKey() {
       ...(limitsText ? { limits: parseMaybe(limitsText) as Record<string, unknown> } : {})
     })
     set(createdKey, result.key)
-    set(message, `Created gateway key ${result.id}. Copy it now — Orca stores only the secret.`)
+    set(message, `已创建客户端密钥 ${result.id}，请立即复制。`)
     set(clientKeyName, '')
     set(clientKeyExpires, '')
     set(clientKeyLimits, '')
     set(clientKeyOpen, false)
     await refresh()
   } catch (cause) {
-    set(error, `Create key failed: ${(cause as Error).message}`)
+    set(error, `创建密钥失败：${(cause as Error).message}`)
   }
 }
 
@@ -2283,10 +2281,10 @@ async function revokeClientKey(id: string) {
   set(createdKey, '')
   try {
     await plugin.request('router.clientKeys.revoke', { id })
-    set(message, `Revoked gateway key ${id}`)
+    set(message, `已吊销客户端密钥 ${id}`)
     await refresh()
   } catch (cause) {
-    set(error, `Revoke failed: ${(cause as Error).message}`)
+    set(error, `吊销失败：${(cause as Error).message}`)
   }
 }
 
@@ -2300,7 +2298,7 @@ async function clearLogs() {
     set(logExpanded, '')
     set(message, '请求日志已清空。')
   } catch (cause) {
-    set(error, `Clear failed: ${(cause as Error).message}`)
+    set(error, `清空失败：${(cause as Error).message}`)
   }
 }
 
@@ -2312,9 +2310,9 @@ async function exportConfig() {
   set(message, '')
   try {
     const result = await plugin.request('router.config.export', {})
-    set(message, `Config exported to ${result.file} (${result.json.length} bytes).`)
+    set(message, `配置已导出到 ${result.file}（${result.json.length} 字节）。`)
   } catch (cause) {
-    set(error, `Export failed: ${(cause as Error).message}`)
+    set(error, `导出失败：${(cause as Error).message}`)
   }
 }
 
@@ -2336,11 +2334,11 @@ async function importLocal(source: 'ccr' | 'omni' | 'both') {
   try {
     const result = await plugin.request('router.config.importLocal', { source, merge: read(importMerge) })
     const sourceLabel = source === 'both' ? 'Claude Code Router 和 OmniRoute' : source === 'ccr' ? 'Claude Code Router' : 'OmniRoute'
-    set(message, `Imported from ${sourceLabel}: ${result.providers} providers, ${result.aliases} aliases${result.merged ? ' (merged)' : ''}`)
+    set(message, `已从 ${sourceLabel} 导入：${result.providers} 个供应商，${result.aliases} 个路由/别名${result.merged ? '（已合并）' : ''}`)
     await refresh()
     await checkLocalRouters()
   } catch (cause) {
-    set(error, `Import failed: ${(cause as Error).message}`)
+    set(error, `导入失败：${(cause as Error).message}`)
   }
 }
 
@@ -2354,11 +2352,11 @@ async function importPath() {
   set(message, '')
   try {
     const result = await plugin.request('router.config.import', { path, merge: read(importMerge) })
-    set(message, `Imported ${result.importedFrom} config: ${result.providers} providers, ${result.aliases} aliases${result.merged ? ' (merged)' : ''}`)
+    set(message, `已导入 ${result.importedFrom} 配置：${result.providers} 个供应商，${result.aliases} 个路由/别名${result.merged ? '（已合并）' : ''}`)
     set(importPathText, '')
     await refresh()
   } catch (cause) {
-    set(error, `Import failed: ${(cause as Error).message}`)
+    set(error, `导入失败：${(cause as Error).message}`)
   }
 }
 
@@ -2372,11 +2370,11 @@ async function importJson() {
   set(message, '')
   try {
     const result = await plugin.request('router.config.import', { json, merge: read(importMerge) })
-    set(message, `Imported ${result.importedFrom} config: ${result.providers} providers, ${result.aliases} aliases${result.merged ? ' (merged)' : ''}`)
+    set(message, `已导入 ${result.importedFrom} 配置：${result.providers} 个供应商，${result.aliases} 个路由/别名${result.merged ? '（已合并）' : ''}`)
     set(importJsonText, '')
     await refresh()
   } catch (cause) {
-    set(error, `Import failed: ${(cause as Error).message}`)
+    set(error, `导入失败：${(cause as Error).message}`)
   }
 }
 
@@ -2440,14 +2438,14 @@ function usagePercent(utilization: number) {
 }
 
 function usageWindow(windowMs: number) {
-  if (windowMs <= 60_000) return 'minute'
-  if (windowMs <= 3_600_000) return 'hour'
-  if (windowMs <= 86_400_000) return 'day'
+  if (windowMs <= 60_000) return '分钟'
+  if (windowMs <= 3_600_000) return '小时'
+  if (windowMs <= 86_400_000) return '天'
   return `${Math.round(windowMs / 3_600_000)}h`
 }
 
 function usageField(field: string) {
-  return field === 'maxRequests' ? 'requests' : field === 'maxTokens' ? 'tokens' : field
+  return field === 'maxRequests' ? '请求数' : field === 'maxTokens' ? 'Token 数' : field
 }
 
 function formatUsageValue(value: number, unit?: string) {
@@ -2480,8 +2478,8 @@ function providerMeterProgress(meter: ProviderUsageMeter) {
 function keyRateLines(usage?: ProviderKeyUsage, quota?: KeyProviderUsage) {
   const lines: string[] = []
   if (usage) {
-    const images = usage.images.day ? ` · ${formatNumber(usage.images.day)} img` : ''
-    lines.push(`24h: ${formatNumber(usage.requests.day)} req · ${formatNumber(usage.tokens.day)} tok${images}`)
+    const images = usage.images.day ? ` · ${formatNumber(usage.images.day)} 张图片` : ''
+    lines.push(`24 小时：${formatNumber(usage.requests.day)} 次请求 · ${formatNumber(usage.tokens.day)} Token${images}`)
   }
   const meters = (quota?.meters ?? [])
     .map((meter) => ({ meter, progress: providerMeterProgress(meter) }))
@@ -2489,7 +2487,7 @@ function keyRateLines(usage?: ProviderKeyUsage, quota?: KeyProviderUsage) {
     .sort((a, b) => (b.progress!.used / b.progress!.limit) - (a.progress!.used / a.progress!.limit))
   for (const { meter, progress } of meters) {
     if (!progress) continue
-    const label = meter.label ?? meter.id ?? 'Quota'
+    const label = meter.label ?? meter.id ?? '配额'
     lines.push(`${label}: ${progress.percent}%`)
   }
   return lines
@@ -2584,7 +2582,7 @@ function InlineNameField({
       <Text size="sm" muted truncate>
         {label}: {value}
       </Text>
-      <IconButton size="xs" icon="edit" label={`Edit ${label.toLowerCase()}`} tooltip={`Edit ${label.toLowerCase()}`} onPress={onEdit} />
+      <IconButton size="xs" icon="edit" label={`编辑 ${label}`} tooltip={`编辑 ${label}`} onPress={onEdit} />
     </Row>
   )
 }
@@ -2628,7 +2626,7 @@ function KeyDraftRows({
                   <IconButton
                     size="xs"
                     icon="delete"
-                    label={`Remove key ${index + 1}`}
+                    label={`移除密钥 ${index + 1}`}
                     tooltip="移除此密钥"
                     onPress={() => onRemove(index)}
                   />
@@ -2713,7 +2711,7 @@ function ModelPicker({
       ? `${saveLabel} ${added} 个模型`
       : removed && !added
         ? `移除 ${removed} 个模型`
-        : 'Apply changes'
+        : '应用更改'
   return (
     <Box background="muted" radius="md" padding="sm">
       <Stack gap="sm">
@@ -2744,10 +2742,10 @@ function ModelPicker({
         <Text muted size="xs">
           {choices.length ? (
             <>
-              {selected} of {choices.length} selected
-              {added ? ` · ${added} new` : ''}
-              {removed ? ` · ${removed} will be removed` : ''}
-              {needle ? ` · showing ${shown.length}` : ''}
+              已选 {selected} / {choices.length} 个模型
+              {added ? ` · 新增 ${added} 个` : ''}
+              {removed ? ` · 将移除 ${removed} 个` : ''}
+              {needle ? ` · 显示 ${shown.length} 个` : ''}
             </>
           ) : (
             '该端点未返回任何模型。'
@@ -2782,7 +2780,7 @@ function ModelPicker({
             {saving ? '保存中…' : actionLabel}
           </Button>
           <Button size="xs" variant="ghost" onPress={onCancel}>
-            Cancel
+            取消
           </Button>
         </Row>
       </Stack>
@@ -2819,10 +2817,10 @@ function GlobalModelPicker() {
       : '全选'
   const actionLabel =
     added && !removed
-      ? `Make ${added} model${added === 1 ? '' : 's'} available`
+      ? `启用 ${added} 个模型`
       : removed && !added
         ? `移除 ${removed} 个模型`
-        : 'Apply changes'
+        : '应用更改'
   return (
     <Box background="muted" radius="md" padding="sm">
       <Stack gap="sm">
@@ -2858,9 +2856,9 @@ function GlobalModelPicker() {
         />
         <Text muted size="xs">
           {choices.length
-            ? `${selected} of ${choices.length} selected${added ? ` · ${added} new` : ''}${
-                removed ? ` · ${removed} will be removed` : ''
-              }${needle ? ` · showing ${shown.length}` : ''}`
+            ? `已选 ${selected} / ${choices.length} 个模型${added ? ` · 新增 ${added} 个` : ''}${
+                removed ? ` · 将移除 ${removed} 个` : ''
+              }${needle ? ` · 显示 ${shown.length} 个` : ''}`
             : '没有供应商返回模型。'}
         </Text>
         {shown.length ? (
@@ -2893,7 +2891,7 @@ function GlobalModelPicker() {
         {errors.length ? (
           <Callout tone="warning">
             <Text size="xs">
-              Couldn't reach {errors.map((entry) => entry.provider).join(', ')}. Their saved models are unchanged.
+              无法连接：{errors.map((entry) => entry.provider).join(', ')}。其已保存的模型保持不变。
             </Text>
           </Callout>
         ) : null}
@@ -2908,7 +2906,7 @@ function GlobalModelPicker() {
             {saving ? '保存中...' : actionLabel}
           </Button>
           <Button size="xs" variant="ghost" onPress={closeGlobalModels}>
-            Cancel
+            取消
           </Button>
         </Row>
       </Stack>
@@ -2938,7 +2936,7 @@ function ConfirmDelete({
             {confirmLabel}
           </Button>
           <Button size="xs" variant="ghost" onPress={onCancel}>
-            Cancel
+            取消
           </Button>
         </Row>
       </Stack>
@@ -2975,7 +2973,7 @@ function AddSection({
               icon={open ? 'close' : 'add'}
               onPress={() => onOpenChange(!open)}
             >
-              {open ? 'Cancel' : label}
+              {open ? '收起' : label}
             </Button>
           ) : null}
           {extra}
@@ -3414,18 +3412,18 @@ async function copyUsageSummary() {
   if (!metric) return
   const win = currentUsageWindow()
   const summary = [
-    `Orca LLM Router Usage (${win}):`,
-    `• Spend: ${formatUsd(metric.cost)}${metric.unpricedRequests ? ` (${metric.unpricedRequests} unpriced reqs)` : ''}`,
-    `• Tokens: ${formatNumber(metric.totalTokens)} (${formatNumber(metric.inputTokens)} in · ${formatNumber(metric.outputTokens)} out · ${formatNumber(metric.cachedTokens ?? 0)} cached)`,
-    `• Requests: ${formatNumber(metric.requests)} (${(metric.successRate * 100).toFixed(1)}% success, avg ${formatLatency(metric.avgLatencyMs)})`,
-    (metric.cacheSavedCost ?? 0) > 0 ? `• Cache Savings: ${formatUsd(metric.cacheSavedCost ?? 0)} (${formatNumber(metric.cacheHits ?? 0)} hits, ${formatNumber(metric.cacheSavedTokens ?? 0)} tokens)` : '',
-    (metric.compressionSavedChars ?? 0) > 0 ? `• Compression Savings: ${formatNumber(metric.compressionSavedChars ?? 0)} chars` : ''
+    `Orca LLM Router 用量（${win}）：`,
+    `• 花费：${formatUsd(metric.cost)}${metric.unpricedRequests ? `（${metric.unpricedRequests} 次请求未定价）` : ''}`,
+    `• Token：${formatNumber(metric.totalTokens)}（输入 ${formatNumber(metric.inputTokens)} · 输出 ${formatNumber(metric.outputTokens)} · 缓存 ${formatNumber(metric.cachedTokens ?? 0)}）`,
+    `• 请求：${formatNumber(metric.requests)}（成功率 ${(metric.successRate * 100).toFixed(1)}%，平均 ${formatLatency(metric.avgLatencyMs)}）`,
+    (metric.cacheSavedCost ?? 0) > 0 ? `• 缓存节省：${formatUsd(metric.cacheSavedCost ?? 0)}（命中 ${formatNumber(metric.cacheHits ?? 0)} 次，${formatNumber(metric.cacheSavedTokens ?? 0)} Token）` : '',
+    (metric.compressionSavedChars ?? 0) > 0 ? `• 压缩节省：${formatNumber(metric.compressionSavedChars ?? 0)} 个字符` : ''
   ].filter(Boolean).join('\n')
   try {
     await copyText(summary)
     set(message, '用量摘要已复制到剪贴板。')
   } catch (cause) {
-    set(error, `Copy summary failed: ${(cause as Error).message}`)
+    set(error, `复制摘要失败：${(cause as Error).message}`)
   }
 }
 
@@ -3444,7 +3442,7 @@ function LogDetail({ entry }: { entry: LogEntry }) {
   const parts = tokenParts(entry)
   const summary = [
     { label: '时间', value: formatLogTimestamp(entry.at) },
-    { label: '请求数', value: entry.requestModel ?? entry.model ?? '—' },
+    { label: '请求模型', value: entry.requestModel ?? entry.model ?? '—' },
     { label: '路由', value: entry.route ?? '—' },
     ...(entry.vpn ? [{ label: 'VPN', value: entry.vpn }] : []),
     { label: '所选目标', value: logTarget(entry) },
@@ -3496,7 +3494,7 @@ function LogRow({ entry, compact = false }: { entry: LogEntry; compact?: boolean
   const failoverCount = entry.failures?.length ?? Math.max(0, entry.attempts.length - 1)
   const meta = [
     entry.credential ?? '无密钥',
-    parts ? `${tokenCount(entry)} tok${parts.output ? ` (${formatNumber(parts.output)} out)` : ''}` : null,
+    parts ? `${tokenCount(entry)} Token${parts.output ? `（输出 ${formatNumber(parts.output)}）` : ''}` : null,
     entry.cost != null ? formatUsd(entry.cost) : null
   ].filter(Boolean).join(' · ')
   return (
@@ -3533,7 +3531,7 @@ function LogRow({ entry, compact = false }: { entry: LogEntry; compact?: boolean
             variant="ghost"
             icon={expanded ? 'collapse' : 'expand'}
             label={expanded ? '收起请求详情' : '展开请求详情'}
-            tooltip={expanded ? '收起' : 'Details'}
+            tooltip={expanded ? '收起' : '详情'}
             onPress={() => set(logExpanded, expanded ? '' : rowKey)}
           />
         )}
@@ -3543,8 +3541,8 @@ function LogRow({ entry, compact = false }: { entry: LogEntry; compact?: boolean
           {entry.cache ? (
             <Badge tone={entry.cache === 'hit' || entry.cache === 'semantic-hit' ? 'success' : 'neutral'}>{entry.cache}</Badge>
           ) : null}
-          {entry.compression ? <Badge tone="neutral">{`compressed ${entry.compression.saved} chars`}</Badge> : null}
-          {entry.relay ? <Badge tone="neutral">{`relay ${entry.relay.relayed} digests`}</Badge> : null}
+          {entry.compression ? <Badge tone="neutral">{`已压缩 ${entry.compression.saved} 个字符`}</Badge> : null}
+          {entry.relay ? <Badge tone="neutral">{`上下文传递 ${entry.relay.relayed} 条摘要`}</Badge> : null}
         </Row>
       ) : null}
       {expanded ? (
@@ -3562,7 +3560,7 @@ function logSummary(entries: LogEntry[]) {
   const latency = entries.map((entry) => entry.latencyMs).filter((value): value is number => value != null)
   const avg = latency.length ? latency.reduce((sum, value) => sum + value, 0) / latency.length : null
   const tokens = entries.reduce((sum, entry) => sum + (entry.tokens?.input ?? 0) + (entry.tokens?.output ?? 0), 0)
-  const parts = [`${entries.length} requests`, `${errors} errors`, formatLatency(avg), `${formatNumber(tokens)} tokens`]
+  const parts = [`${entries.length} 次请求`, `${errors} 个错误`, formatLatency(avg), `${formatNumber(tokens)} Token`]
   return parts.join(' · ')
 }
 
@@ -3815,7 +3813,7 @@ function Overview() {
 
             {(metric.unpricedRequests ?? 0) > 0 ? (
               <Text size="xs" muted>
-                {formatNumber(metric.unpricedRequests ?? 0)} requests unpriced — cost is a lower bound.
+                {formatNumber(metric.unpricedRequests ?? 0)} 次请求未定价 — 费用仅为下限。
               </Text>
             ) : null}
           </Stack>
@@ -3833,7 +3831,7 @@ function Overview() {
           <Row align="center" gap="xs">
             <Heading level={2}>网关</Heading>
             <Text muted size="xs">
-              Port
+              端口
             </Text>
             {!read(editingPort) ? (
               <>
@@ -3886,7 +3884,7 @@ function Overview() {
                     set(editingPort, false)
                   }}
                 >
-                  Cancel
+                  取消
                 </Button>
               </Row>
               <Text muted size="xs">
@@ -3894,8 +3892,8 @@ function Overview() {
               </Text>
             </Stack>
           ) : null}
-          <EndpointTile label="OpenAI base URL" value={`${gateway}/v1`} />
-          <EndpointTile label="Anthropic base URL" value={gateway} />
+          <EndpointTile label="OpenAI 接口地址" value={`${gateway}/v1`} />
+          <EndpointTile label="Anthropic 接口地址" value={gateway} />
         </Stack>
       </Card>
 
@@ -3967,7 +3965,7 @@ function KeyBadges({ usage, quota }: { usage?: ProviderKeyUsage; quota?: KeyProv
     <Row gap="xs" align="center" wrap>
       {cooling ? (
         <Text size="xs" tone="warning">
-          cooling
+          冷却中
         </Text>
       ) : null}
       {limited ? (
@@ -4002,7 +4000,7 @@ function KeyUsageBar({ usage, quota }: { usage?: ProviderKeyUsage; quota?: KeyPr
           {providerBars.map(({ meter, progress }, index) => (
             <QuotaBar
               key={`bar-${meter.id ?? meter.label ?? index}`}
-              caption={`${meter.label ?? meter.id ?? 'Quota'} · ${formatUsageValue(progress.used, meter.unit)} / ${formatUsageValue(progress.limit, meter.unit)}`}
+              caption={`${meter.label ?? meter.id ?? '配额'} · ${formatUsageValue(progress.used, meter.unit)} / ${formatUsageValue(progress.limit, meter.unit)}`}
               percent={progress.percent}
               tone={usageTone(progress.used / progress.limit)}
             />
@@ -4013,9 +4011,9 @@ function KeyUsageBar({ usage, quota }: { usage?: ProviderKeyUsage; quota?: KeyPr
             return (
               <QuotaValueRow
                 key={`text-${meter.id ?? meter.label ?? index}`}
-                label={meter.label ?? meter.id ?? 'Quota'}
+                label={meter.label ?? meter.id ?? '配额'}
                 value={formatUsageValue(value, meter.unit)}
-                suffix={meter.remaining != null ? ' left' : ''}
+                suffix={meter.remaining != null ? ' 剩余' : ''}
               />
             )
           })}
@@ -4031,7 +4029,7 @@ function KeyUsageBar({ usage, quota }: { usage?: ProviderKeyUsage; quota?: KeyPr
           {localMeters.map((meter) => (
             <QuotaBar
               key={meter.field}
-              caption={`${usageField(meter.field)} ${formatNumber(meter.used)} / ${formatNumber(meter.limit)} per ${usageWindow(meter.windowMs)}`}
+              caption={`${usageField(meter.field)} ${formatNumber(meter.used)} / ${formatNumber(meter.limit)} / ${usageWindow(meter.windowMs)}`}
               percent={usagePercent(meter.utilization)}
               tone={usageTone(meter.utilization)}
             />
@@ -4074,28 +4072,35 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
   return (
     <Card>
       <Stack gap="md">
-        <Stack gap="xs">
+        <Stack gap="sm">
           <Row gap="xs" align="center" wrap>
             <Heading level={3}>{provider.displayName || provider.name}</Heading>
-            <Badge tone="neutral">
-              {enabled ? (keyCount ? `${keyCount} ${keyCount === 1 ? 'key' : 'keys'}` : '无密钥') : 'disabled'}
-            </Badge>
-            <Badge tone={models.length ? 'neutral' : 'warning'}>
-              {models.length ? `${models.length} ${models.length === 1 ? 'model' : 'models'}` : '无模型'}
-            </Badge>
+            <Badge tone={enabled ? 'success' : 'neutral'}>{enabled ? '已启用' : '已停用'}</Badge>
             {showHealthBadge ? (
               <Badge tone={healthTone(health?.state)}>{healthLabel(health?.state)}</Badge>
             ) : null}
           </Row>
+          {provider.displayName && provider.displayName !== provider.name ? (
+            <Text muted size="xs">内部标识：{provider.name}</Text>
+          ) : null}
           {editing ? null : (
-            <Text muted size="xs">
-              {provider.baseUrl}
-            </Text>
+            <Row gap="xs" align="center" wrap>
+              <Text muted size="xs">Base URL：</Text>
+              <Text size="xs">{provider.baseUrl}</Text>
+            </Row>
           )}
+          <Row gap="xs" align="center" wrap>
+            <Badge tone={keyCount ? 'neutral' : 'warning'}>
+              {keyCount ? `${keyCount} 个密钥` : '无密钥'}
+            </Badge>
+            <Badge tone={models.length ? 'neutral' : 'warning'}>
+              {models.length ? `${models.length} 个模型` : '无模型'}
+            </Badge>
+          </Row>
           {showHealthMetrics && health?.latencyMs != null ? (
             <Row gap="xs" align="center" wrap>
               <Text muted size="xs">
-                {`Response avg ${health.latencyMs} ms / ${health.samples} req${health.samples === 1 ? '' : 's'}`}
+                {`平均响应 ${health.latencyMs} ms / ${health.samples} 次请求`}
               </Text>
               {lastOutcomeAt ? (
                 <>
@@ -4104,12 +4109,12 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
                   </Text>
                   {lastOutcomeFailed ? (
                     <Text tone="warning" size="xs">
-                      {'failed '}
+                      {'上次失败 '}
                       <RelativeTime at={lastOutcomeAt} format="short" />
                     </Text>
                   ) : (
                     <Text tone="success" size="xs">
-                      {'ok '}
+                      {'上次成功 '}
                       <RelativeTime at={lastOutcomeAt} format="short" />
                     </Text>
                   )}
@@ -4138,8 +4143,9 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
               </>
             ) : (
               <Row gap="xs" align="center">
+                <Text size="xs" muted>模型</Text>
                 <Box grow minWidth={0}>
-                  <Text muted size="xs" truncate>
+                  <Text size="xs" truncate>
                     {models.slice(0, 6).join(', ')}
                     {models.length > 6 ? ', ...' : ''}
                   </Text>
@@ -4154,9 +4160,11 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
           </Stack>
         ) : editing ? null : (
           <Text muted size="xs">
-            未发现模型
+            未发现模型，点击“获取模型”自动获取，或点击“编辑”手动填写。
           </Text>
         )}
+
+        <Separator />
 
         {editing ? (
           <Stack gap="xs">
@@ -4197,7 +4205,7 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
                     <IconButton
                       size="xs"
                       icon="delete"
-                      label={`Remove endpoint ${index + 1}`}
+                      label={`移除端点 ${index + 1}`}
                       tooltip="移除端点"
                       onPress={() =>
                         set(
@@ -4265,7 +4273,7 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
                 保存更改
               </Button>
               <Button size="xs" variant="ghost" onPress={() => set(providerEditFor, '')}>
-                Cancel
+                取消
               </Button>
             </Row>
             <FormGroup title="用量来源">
@@ -4310,9 +4318,9 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
 
         <Row gap="xs" wrap align="center">
           <Button size="xs" variant="outline" icon="activity" onPress={() => void testProvider(provider.name)}>
-            Test
+            测试连接
           </Button>
-          <Button size="xs" variant="ghost" icon="search" disabled={read(fetchingModels)} onPress={() => void discover(provider.name)}>
+          <Button size="xs" variant="outline" icon="search" disabled={read(fetchingModels)} onPress={() => void discover(provider.name)}>
             获取模型
           </Button>
           <Button
@@ -4321,13 +4329,13 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
             icon="edit"
             onPress={() => (editing ? set(providerEditFor, '') : startEditProvider(provider))}
           >
-            {editing ? '关闭' : '编辑'}
+            {editing ? '关闭编辑' : '编辑'}
           </Button>
           <IconButton
             size="xs"
             icon="delete"
-            label={`Remove provider ${provider.name}`}
-            tooltip={`Remove ${provider.displayName || provider.name}`}
+            label={`删除供应商 ${provider.displayName || provider.name}`}
+            tooltip={`删除 ${provider.displayName || provider.name}`}
             onPress={() => set(confirmTarget, `provider:${provider.name}`)}
           />
         </Row>
@@ -4360,9 +4368,9 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
         {read(confirmTarget) === `provider:${provider.name}` ? (
           <ConfirmDelete
             confirmLabel="删除供应商"
-            message={`Delete ${provider.displayName || provider.name}${
-              keyCount ? ` and its ${keyCount} key${keyCount === 1 ? '' : 's'}` : ''
-            }? This can't be undone.`}
+            message={`确定删除供应商“${provider.displayName || provider.name}”${
+              keyCount ? `及其 ${keyCount} 个密钥` : ''
+            }？此操作不可撤销。`}
             onConfirm={() => {
               set(confirmTarget, '')
               void removeProvider(provider.name)
@@ -4374,7 +4382,7 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
         <Stack gap="sm">
           <Row justify="between" align="center" gap="sm" wrap>
             <Text size="sm" weight="semibold">
-              Keys
+              密钥池（{keyCount}）
             </Text>
             <Row gap="xs" wrap align="center">
               <Button
@@ -4390,7 +4398,8 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
               {formOpen ? null : (
                 <Button
                   size="xs"
-                  variant="outline"
+                  variant="solid"
+                  tone="accent"
                   icon="add"
                   onPress={() => {
                     set(keyDrafts, [blankKeyDraft()])
@@ -4403,6 +4412,12 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
             </Row>
           </Row>
 
+          {keyCount === 0 && !formOpen ? (
+            <Text muted size="xs">
+              尚未配置密钥。点击“添加密钥”绑定 API Key；也可先点击“编辑”配置供应商信息。
+            </Text>
+          ) : null}
+
           {formOpen ? (
             <Stack gap="sm">
               {drafts.map((draft, index) => (
@@ -4410,13 +4425,13 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
                   <Stack gap="sm">
                     <Row justify="between" align="center" gap="sm">
                       <Text size="sm" weight="semibold">
-                        Key {index + 1}
+                        密钥 {index + 1}
                       </Text>
                       {drafts.length > 1 ? (
                         <IconButton
                           size="xs"
                           icon="delete"
-                          label={`Remove key ${index + 1}`}
+                          label={`移除密钥 ${index + 1}`}
                           tooltip="移除此密钥"
                           onPress={() => removeKeyDraft(index)}
                         />
@@ -4473,7 +4488,7 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
               </Button>
               <Row gap="xs" wrap>
                 <Button size="xs" variant="solid" tone="accent" onPress={() => void submitKeyDrafts(provider.name)}>
-                  {filledDrafts > 1 ? `Add ${filledDrafts} keys` : '添加密钥'}
+                  {filledDrafts > 1 ? `添加 ${filledDrafts} 个密钥` : '添加密钥'}
                 </Button>
                 <Button
                   size="xs"
@@ -4483,7 +4498,7 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
                     set(keyDrafts, [])
                   }}
                 >
-                  Cancel
+                  取消
                 </Button>
               </Row>
               <Text muted size="xs">
@@ -4500,13 +4515,13 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
             const keyQuotaEntry = keyQuota.get(key.secretKey)
             const rateLines = keyRateLines(keyUsageEntry, keyQuotaEntry)
             const keyMeta = [
-              (key.priority ?? 0) !== 0 ? `Priority ${key.priority}` : '',
-              (key.weight ?? 1) !== 1 ? `Weight ${key.weight}` : '',
-              key.limits && Object.keys(key.limits).length ? `Limits ${JSON.stringify(key.limits)}` : ''
+              (key.priority ?? 0) !== 0 ? `优先级 ${key.priority}` : '',
+              (key.weight ?? 1) !== 1 ? `权重 ${key.weight}` : '',
+              key.limits && Object.keys(key.limits).length ? `限制 ${JSON.stringify(key.limits)}` : ''
             ].filter(Boolean).join(' · ')
             return (
               <Stack key={key.secretKey || key.id} gap="sm">
-                <Row justify="between" align="start" gap="sm">
+                <Row justify="between" align="start" gap="sm" wrap>
                   <Box grow minWidth={120}>
                     <Row gap="xs" align="center">
                       <Box minWidth={0} maxWidth={160}>
@@ -4521,6 +4536,9 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
                           onChange={(checked) => void updateProviderKey(provider.name, key.secretKey, { enabled: checked })}
                         />
                       </Box>
+                      <Badge tone={key.enabled === false ? 'neutral' : 'success'}>
+                        {key.enabled === false ? '已禁用' : '可用'}
+                      </Badge>
                       <KeyBadges usage={keyUsageEntry} quota={keyQuotaEntry} />
                     </Row>
                   </Box>
@@ -4545,7 +4563,7 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
                       else startKeyEdit(provider.name, key)
                     }}
                   >
-                    {editingKey ? 'Close' : 'Options'}
+                    {editingKey ? '关闭' : '选项'}
                   </Button>
                 </Row>
                 <KeyUsageBar usage={keyUsageEntry} quota={keyQuotaEntry} />
@@ -4604,7 +4622,7 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
                               set(keyEditValueOpen, false)
                             }}
                           >
-                            Cancel
+                            取消
                           </Button>
                           <Button
                             size="xs"
@@ -4649,14 +4667,14 @@ function ProviderCard({ provider }: { provider: ProviderView }) {
                         保存密钥选项
                       </Button>
                       <Button size="xs" variant="ghost" onPress={closeKeyEdit}>
-                        Cancel
+                        取消
                       </Button>
                     </Row>
                   </Stack>
                 ) : null}
                 {read(confirmTarget) === token ? (
                   <ConfirmDelete
-                    message={`Remove key ${key.id || key.secretKey} from ${provider.name}?`}
+                    message={`确定从供应商“${provider.displayName || provider.name}”移除密钥“${key.id || key.secretKey}”？`}
                     onConfirm={() => {
                       set(confirmTarget, '')
                       void removeProviderKey(provider.name, key.secretKey)
@@ -4725,10 +4743,10 @@ async function saveVpnServer() {
       password: read(vpnPassword)
     }) as { server: VpnServerConfig }
     resetVpnForm()
-    set(message, `Saved VPN server ${result.server.name}`)
+    set(message, `已保存 VPN 服务器 ${result.server.name}`)
     await refresh()
   } catch (cause) {
-    set(error, `Save failed: ${(cause as Error).message}`)
+    set(error, `保存失败：${(cause as Error).message}`)
   }
 }
 
@@ -4739,7 +4757,7 @@ async function removeVpnServer(id: string) {
     set(message, 'VPN 服务器已移除')
     await refresh()
   } catch (cause) {
-    set(error, `Remove failed: ${(cause as Error).message}`)
+    set(error, `移除失败：${(cause as Error).message}`)
   }
 }
 
@@ -4791,7 +4809,7 @@ function VpnServersCard() {
           icon={read(vpnFormOpen) ? 'close' : 'add'}
           onPress={() => { if (read(vpnFormOpen)) resetVpnForm(); else set(vpnFormOpen, true) }}
         >
-          {read(vpnFormOpen) ? 'Cancel' : editing ? '编辑 VPN 服务器' : '添加 VPN 服务器'}
+          {read(vpnFormOpen) ? '取消' : editing ? '编辑 VPN 服务器' : '添加 VPN 服务器'}
         </Button>
 
         {read(vpnFormOpen) ? (
@@ -4895,8 +4913,7 @@ function SchedulerSettings() {
           连续出现 5xx 或超时后暂时跳过该供应商，冷却后放行一次探测请求。
         </Text>
         <Text muted size="xs">
-          When every key is cooling or over its limit, requests return HTTP 420 with code{' '}
-          <Code>all_keys_exhausted</Code>.
+          当所有密钥都在冷却或超出限制时，请求会返回 HTTP 420，错误码为 <Code>all_keys_exhausted</Code>。
         </Text>
       </Stack>
     </Card>
@@ -5058,7 +5075,7 @@ function Usage() {
       {!hasData ? (
         <EmptyState
           title="无用量记录"
-          description={`No requests were recorded for the "${activeWindow}" window. Send a request or select another time window above.`}
+          description={`在“${activeWindow}”时间窗口内没有记录到请求。请发送请求或在上方选择其他时间窗口。`}
         />
       ) : (
         <>
@@ -5070,12 +5087,12 @@ function Usage() {
                   label="预估花费"
                   value={formatUsd(metric.cost)}
                   tone="success"
-                  hint={(metric.unpricedRequests ?? 0) > 0 ? `${formatNumber(metric.unpricedRequests ?? 0)} unpriced` : undefined}
+                  hint={(metric.unpricedRequests ?? 0) > 0 ? `${formatNumber(metric.unpricedRequests ?? 0)} 个未定价` : undefined}
                 />
                 <StatChip
                   label="Token 数量"
                   value={formatNumber(metric.totalTokens)}
-                  hint={`${formatNumber(metric.inputTokens)} in · ${formatNumber(metric.outputTokens)} out`}
+                  hint={`输入 ${formatNumber(metric.inputTokens)} · 输出 ${formatNumber(metric.outputTokens)}`}
                 />
                 <StatChip
                   label="请求"
@@ -5185,11 +5202,11 @@ function Usage() {
                           ) : null}
                           <Row justify="between" align="center" gap="xs" wrap>
                             <Text muted size="xs">
-                              {formatNumber(row.requests)} reqs · {formatNumber(row.input)} in · {formatNumber(row.output)} out
+                              {formatNumber(row.requests)} 次请求 · 输入 {formatNumber(row.input)} · 输出 {formatNumber(row.output)}
                             </Text>
                             {row.cacheRead + row.cacheWrite > 0 ? (
                               <Text muted size="xs">
-                                {formatNumber(row.cacheRead + row.cacheWrite)} cache
+                                {formatNumber(row.cacheRead + row.cacheWrite)} 缓存
                               </Text>
                             ) : null}
                           </Row>
@@ -5211,14 +5228,14 @@ function Usage() {
                           <Row justify="between" align="center" gap="xs">
                             <Row gap="xs" align="center">
                               <Text size="xs" weight="semibold" truncate>{row.agent}</Text>
-                              {row.failovers ? <Badge tone="warning">{row.failovers} failover{row.failovers === 1 ? '' : 's'}</Badge> : null}
+                              {row.failovers ? <Badge tone="warning">{row.failovers} 次故障转移</Badge> : null}
                             </Row>
                             <Text size="xs" weight="semibold">{formatUsd(row.cost)}</Text>
                           </Row>
                           {barPercent(row.cost, maxAgentCost) > 0 ? (
                             <TrendBar value={row.cost} max={maxAgentCost} tone="success" />
                           ) : null}
-                          <Text muted size="xs">{formatNumber(row.requests)} reqs · {formatNumber(row.tokens ?? 0)} tok</Text>
+                          <Text muted size="xs">{formatNumber(row.requests)} 次请求 · {formatNumber(row.tokens ?? 0)} Token</Text>
                         </Stack>
                       </Box>
                     ))
@@ -5237,14 +5254,14 @@ function Usage() {
                           <Row justify="between" align="center" gap="xs">
                             <Row gap="xs" align="center">
                               <Text size="xs" weight="semibold" truncate>{row.route}</Text>
-                              {row.failovers ? <Badge tone="warning">{row.failovers} failover{row.failovers === 1 ? '' : 's'}</Badge> : null}
+                              {row.failovers ? <Badge tone="warning">{row.failovers} 次故障转移</Badge> : null}
                             </Row>
                             <Text size="xs" weight="semibold">{formatUsd(row.cost)}</Text>
                           </Row>
                           {barPercent(row.cost, maxRouteCost) > 0 ? (
                             <TrendBar value={row.cost} max={maxRouteCost} tone="accent" />
                           ) : null}
-                          <Text muted size="xs">{formatNumber(row.requests)} reqs · {formatNumber(row.tokens ?? 0)} tok</Text>
+                          <Text muted size="xs">{formatNumber(row.requests)} 次请求 · {formatNumber(row.tokens ?? 0)} Token</Text>
                         </Stack>
                       </Box>
                     ))
@@ -5264,14 +5281,14 @@ function Usage() {
                             <Row justify="between" align="center" gap="xs">
                               <Row gap="xs" align="center">
                                 <Text size="xs" weight="semibold" truncate>{row.provider}</Text>
-                                {row.failovers ? <Badge tone="warning">{row.failovers} failover{row.failovers === 1 ? '' : 's'}</Badge> : null}
+                                {row.failovers ? <Badge tone="warning">{row.failovers} 次故障转移</Badge> : null}
                               </Row>
                               <Text size="xs" weight="semibold">{formatUsd(row.cost)}</Text>
                             </Row>
                             {barPercent(row.cost, maxProviderCost) > 0 ? (
                               <TrendBar value={row.cost} max={maxProviderCost} tone="warning" />
                             ) : null}
-                            <Text muted size="xs">{formatNumber(row.requests)} reqs · {formatNumber(row.tokens ?? 0)} tok</Text>
+                            <Text muted size="xs">{formatNumber(row.requests)} 次请求 · {formatNumber(row.tokens ?? 0)} Token</Text>
                           </Stack>
                         </Box>
                       ))}
@@ -5283,7 +5300,7 @@ function Usage() {
                           {keySpendRows.map((k) => (
                             <Row key={k.credential} justify="between" align="center" gap="xs">
                               <Text size="xs" truncate>{k.credential}</Text>
-                              <Text size="xs" weight="medium">{formatUsd(k.cost)} ({formatNumber(k.requests)} reqs · {formatNumber(k.tokens ?? 0)} tok)</Text>
+                              <Text size="xs" weight="medium">{formatUsd(k.cost)} （{formatNumber(k.requests)} 次请求 · {formatNumber(k.tokens ?? 0)} Token）</Text>
                             </Row>
                           ))}
                         </Stack>
@@ -5365,7 +5382,7 @@ function Usage() {
                   ))}
                   {totalFailovers > 0 ? (
                     <Text muted size="xs">
-                      {totalFailovers} failover{totalFailovers === 1 ? '' : 's'} in this window.
+                      此时间窗口内共 {totalFailovers} 次故障转移。
                     </Text>
                   ) : null}
                 </Stack>
@@ -5377,7 +5394,7 @@ function Usage() {
           {(metric.unpricedRequests ?? 0) > 0 ? (
             <Callout tone="warning" title="未计价请求">
               <Text size="xs">
-                {formatNumber(metric.unpricedRequests ?? 0)} request{(metric.unpricedRequests ?? 0) === 1 ? '' : 's'} used a model with no published pricing catalog entry.
+                {formatNumber(metric.unpricedRequests ?? 0)} 次请求使用了未收录定价的模型。
               </Text>
             </Callout>
           ) : null}
@@ -5392,14 +5409,17 @@ function Providers() {
   const preset = findPreset(read(presetId))
   return (
     <Stack gap="md">
+      <SectionHeading
+        title="供应商"
+        description={`共 ${ups.length} 个供应商 · ${ups.reduce((total, provider) => total + (provider.models?.length ?? 0), 0)} 个模型`}
+      />
       <InfoBanner
         title="什么是供应商"
         open={read(providersInfoOpen) ?? ups.length === 0}
         onOpenChange={(open) => set(providersInfoOpen, open)}
       >
         <Text size="sm">
-          供应商是智能体通过网关访问的模型服务 — OpenAI、Anthropic、Gemini、本地服务器、免费网页聊天账号或任意兼容端点。每个供应商各自管理端点、协议、模型列表和密钥池。密钥按优先级和权重轮换，在 Orca 加密密钥存储中仅保存名称；熔断打开期间会跳过该供应商。使用 <Code>全部测试</Code> to check connectivity and{' '}
-          <Code>获取全部模型</Code> 选择它提供的模型。
+          供应商是智能体通过网关访问的模型服务 — OpenAI、Anthropic、Gemini、本地服务器、免费网页聊天账号或任意兼容端点。每个供应商各自管理端点、协议、模型列表和密钥池。密钥按优先级和权重轮换，在 Orca 加密密钥存储中仅保存名称；熔断打开期间会跳过该供应商。点击 <Code>全部测试</Code> 检查连通性，点击 <Code>获取全部模型</Code> 选择可用模型。
         </Text>
       </InfoBanner>
 
@@ -5470,7 +5490,7 @@ function Providers() {
               </Text>
               {preset?.defaultModels.length ? (
                 <Text muted size="xs">
-                  Suggested models: {preset.defaultModels.join(', ')}
+                  建议模型：{preset.defaultModels.join(', ')}
                 </Text>
               ) : null}
               <InlineNameField
@@ -5514,7 +5534,7 @@ function Providers() {
                 </Box>
               </Row>
               <FormGroup
-                title={read(customEndpoints).length > 1 ? 'Endpoints' : 'Endpoint'}
+                title={read(customEndpoints).length > 1 ? '端点' : '端点'}
                 description="Base URL 及其各自支持的协议。"
               >
                 {read(customEndpoints).map((endpoint, index) => (
@@ -5536,7 +5556,7 @@ function Providers() {
                         <IconButton
                           size="xs"
                           icon="delete"
-                          label={`Remove endpoint ${index + 1}`}
+                          label={`移除端点 ${index + 1}`}
                           tooltip="移除端点"
                           onPress={() =>
                             set(customEndpoints, read(customEndpoints).filter((_, position) => position !== index))
@@ -5671,15 +5691,15 @@ function PolicyCard({ policy, index }: { policy: RequestPolicy; index: number })
           />
           <Row gap="xs" align="center">
             <Button size="xs" variant="ghost" icon="edit" onPress={() => startEditPolicy(index)}>
-              Edit
+              编辑
             </Button>
-            <IconButton size="xs" icon="delete" label={`Delete policy ${policy.name}`} onPress={() => set(confirmTarget, `policy:${index}`)} />
+            <IconButton size="xs" icon="delete" label={`删除策略 ${policy.name}`} onPress={() => set(confirmTarget, `policy:${index}`)} />
           </Row>
         </Row>
         {read(confirmTarget) === `policy:${index}` ? (
           <ConfirmDelete
             confirmLabel="删除策略"
-            message={`Delete policy ${policy.name}? Traffic it matched falls through to the next policy.`}
+            message={`确定删除策略“${policy.name}”？匹配它的流量将交由下一个策略处理。`}
             onConfirm={() => {
               set(confirmTarget, '')
               void removePolicy(index)
@@ -5770,7 +5790,7 @@ function PoliciesCard() {
                       <IconButton
                         size="xs"
                         icon="delete"
-                        label={`Remove rewrite ${index + 1}`}
+                        label={`移除重写 ${index + 1}`}
                         tooltip="移除此改写"
                         onPress={() => removeRewriteDraft(index)}
                       />
@@ -5947,12 +5967,12 @@ function PolicyFallbackPicker({
       </Row>
       <Text muted size="xs">
         {choices.length
-          ? `${selected} selected${needle ? ` · showing ${shown.length}` : ''}`
+          ? `已选 ${selected} 个${needle ? ` · 显示 ${shown.length} 个` : ''}`
           : '请先添加供应商和路由，或使用“以文本编辑”。'}
       </Text>
       {entries.length ? (
         <Text size="xs">
-          Order: {entries.join(' → ')}
+          顺序：{entries.join(' → ')}
         </Text>
       ) : null}
       {shown.length ? (
@@ -5961,7 +5981,7 @@ function PolicyFallbackPicker({
             {shown.map((choice) => (
               <Checkbox
                 key={choice.value}
-                label={choice.kind === 'route' ? `${choice.label} (route)` : choice.label}
+                label={choice.kind === 'route' ? `${choice.label}（路由）` : choice.label}
                 checked={entries.includes(choice.value)}
                 onChange={(checked) => toggle(choice.value, checked)}
               />
@@ -6067,9 +6087,9 @@ function RouteTargetPicker({
               ? ordered
                 ? '勾选目标以添加，然后在下方设置顺序。'
                 : '可勾选任意数量的目标，顺序将在请求时决定。'
-              : `${selected} of ${choices.length} selected${
-                  newCount ? ` · fetched ${newCount} new model${newCount === 1 ? '' : 's'}` : ''
-                }${needle ? ` · showing ${shown.length}` : ''}`
+              : `已选 ${selected} / ${choices.length} 个目标${
+                  newCount ? ` · 已获取 ${newCount} 个新模型` : ''
+                }${needle ? ` · 显示 ${shown.length} 个` : ''}`
             : '尚无供应商模型。请先在“供应商”下添加模型。'}
         </Text>
       </Row>
@@ -6317,7 +6337,7 @@ function RoutesPane() {
           <Separator />
           <Row justify="end" gap="xs" wrap align="center">
             <Button variant="ghost" onPress={() => resetRouteForm()}>
-              Cancel
+              取消
             </Button>
             <Button variant="solid" tone="accent" onPress={() => void saveRoute()}>
               {read(routeEditName) ? '保存路由' : '添加路由'}
@@ -6339,7 +6359,7 @@ function RoutesPane() {
                         {route.name}
                       </Text>
                       <Badge tone={route.strategy === 'ordered' ? 'neutral' : 'success'}>
-                        {route.strategy === 'ordered' ? '按顺序' : 'fastest'}
+                        {route.strategy === 'ordered' ? '按顺序' : '最快优先'}
                       </Badge>
                       {route.vpn ? (
                         <Badge tone="accent">
@@ -6347,7 +6367,7 @@ function RoutesPane() {
                         </Badge>
                       ) : null}
                       {read(routeRequests)[route.name] ? (
-                        <Badge tone="neutral">{`${read(routeRequests)[route.name]} requests`}</Badge>
+                        <Badge tone="neutral">{`${read(routeRequests)[route.name]} 次请求`}</Badge>
                       ) : null}
                       {read(routeFailovers)[route.name] ? (
                         <Badge tone="warning">{`${read(routeFailovers)[route.name]} 次故障转移`}</Badge>
@@ -6364,14 +6384,14 @@ function RoutesPane() {
                     <IconButton
                       size="xs"
                       icon="edit"
-                      label={`Edit route ${route.name}`}
+                      label={`编辑路由 ${route.name}`}
                       tooltip="编辑路由"
                       onPress={() => startEditRoute(route)}
                     />
                     <IconButton
                       size="xs"
                       icon="delete"
-                      label={`Delete route ${route.name}`}
+                      label={`删除路由 ${route.name}`}
                       onPress={() => set(confirmTarget, `route:${route.name}`)}
                     />
                   </Row>
@@ -6380,7 +6400,7 @@ function RoutesPane() {
               {read(confirmTarget) === `route:${route.name}` ? (
                 <ConfirmDelete
                   confirmLabel="删除路由"
-                  message={`Delete route ${route.name}? Agents sending this model name will no longer route.`}
+                  message={`确定删除路由“${route.name}”？发送此模型名的智能体将不再经过该路由。`}
                   onConfirm={() => {
                     set(confirmTarget, '')
                     void removeRoute(route.name)
@@ -6422,7 +6442,7 @@ function Routing() {
       >
         <Stack gap="sm">
           <Text size="sm">
-            路由是智能体发送的模型名称 — 例如 <Code>smart</Code> or <Code>fast</Code> — 背后由一个或多个 <Code>provider/model</Code> 目标支持。路由是跨供应商故障转移的唯一方式：如果目标失败或被限流，网关会切换到下一个目标。
+            路由是智能体发送的模型名称 — 例如 <Code>smart</Code> 或 <Code>fast</Code> — 背后由一个或多个 <Code>provider/model</Code> 目标支持。路由是跨供应商故障转移的唯一方式：如果目标失败或被限流，网关会切换到下一个目标。
           </Text>
           <Text size="sm">
             “尝试顺序”会优先选择最快的健康目标（按实测延迟和熔断状态），或按你选择的顺序。不是路由的普通模型名会解析为一个 供应商/模型 并仅重试该目标。若要在其后追加回退，请附加一个 <Code>全局策略</Code> （在“设置”中）。
@@ -6718,7 +6738,7 @@ function Profiles() {
           {others.length ? (
             <Collapsible
               title="其他 Orca 智能体"
-              description={`${others.length} not detected on this machine`}
+              description={`${others.length} 个未在本机检测到`}
               open={read(agentsOtherOpen)}
               onChange={(open) => set(agentsOtherOpen, open)}
             >
@@ -6736,7 +6756,7 @@ function Profiles() {
 
       {agents.length ? (
         <Text muted size="xs">
-          {enabledCount} of {agents.length} agents routed through the gateway.
+          {enabledCount} / {agents.length} 个智能体已通过网关路由。
         </Text>
       ) : null}
     </Stack>
@@ -6789,15 +6809,15 @@ function ClientAccess() {
                       <Text size="sm" weight="medium" truncate>
                         {key.name}
                       </Text>
-                      <Badge tone={key.enabled ? 'success' : 'neutral'}>{key.enabled ? 'active' : 'disabled'}</Badge>
+                      <Badge tone={key.enabled ? 'success' : 'neutral'}>{key.enabled ? '已启用' : '已禁用'}</Badge>
                     </Row>
                   </Box>
-                  <IconButton size="xs" icon="delete" label={`Revoke key ${key.id}`} onPress={() => set(confirmTarget, `clientKey:${key.id}`)} />
+                  <IconButton size="xs" icon="delete" label={`吊销密钥 ${key.id}`} onPress={() => set(confirmTarget, `clientKey:${key.id}`)} />
                 </Row>
                 {read(confirmTarget) === `clientKey:${key.id}` ? (
                   <ConfirmDelete
                     confirmLabel="吊销密钥"
-                    message={`Revoke ${key.name}? Tools using it lose access immediately.`}
+                    message={`确定吊销“${key.name}”？使用它的工具会立即失去访问权限。`}
                     onConfirm={() => {
                       set(confirmTarget, '')
                       void revokeClientKey(key.id)
@@ -6809,8 +6829,8 @@ function ClientAccess() {
                   {key.id}
                 </Text>
                 <Text muted size="xs">
-                  {key.expiresAt ? `Expires ${key.expiresAt}` : '永不过期'}
-                  {key.limits && Object.keys(key.limits).length ? ` · Limits ${JSON.stringify(key.limits)}` : ''}
+                  {key.expiresAt ? `过期时间 ${key.expiresAt}` : '永不过期'}
+                  {key.limits && Object.keys(key.limits).length ? ` · 限制 ${JSON.stringify(key.limits)}` : ''}
                 </Text>
               </Stack>
             </Box>
@@ -6869,8 +6889,8 @@ function Logs() {
             <Text muted size="xs">数值字段支持 &gt;、&gt;=、&lt; 和 &lt;=。</Text>
           </Stack>
           <Text muted size="xs">
-            Fields: provider, route, agent, model, request, target, key, status, error, code, policy, protocol, stream,
-            latency, tokens, input, output, cost, bytes, attempts, cache. Quote values with spaces, e.g.{' '}
+            可用字段：provider、route、agent、model、request、target、key、status、error、code、policy、protocol、stream、
+            latency、tokens、input、output、cost、bytes、attempts、cache。包含空格的值请加引号，例如{' '}
             <Code>error="所有密钥已耗尽"</Code>.
           </Text>
         </Stack>
@@ -6942,7 +6962,7 @@ function Logs() {
             set(logSearch, '')
             set(logErrorsOnly, false)
           }}>
-            Reset
+            重置
           </Button>
         </EmptyState>
       ) : (
@@ -7001,7 +7021,7 @@ function Import() {
             导入 JSON
           </Button>
           <Button variant="ghost" disabled={!read(importJsonText)} onPress={() => set(importJsonText, '')}>
-            Clear
+            清空
           </Button>
         </Row>
 
@@ -7040,7 +7060,7 @@ function Import() {
                 <Stack gap="xs">
                   <Text weight="medium">Claude Code Router</Text>
                   <Text size="xs" muted>
-                    {local.ccr.providers ?? 0} providers · {local.ccr.keys ?? 0} keys · {local.ccr.profiles ?? 0} profiles
+                    {local.ccr.providers ?? 0} 个供应商 · {local.ccr.keys ?? 0} 个密钥 · {local.ccr.profiles ?? 0} 个配置档案
                   </Text>
                 </Stack>
                 <Button variant={hasBoth ? 'outline' : 'solid'} tone="accent" size="sm" onPress={() => void importLocal('ccr')}>
@@ -7054,7 +7074,7 @@ function Import() {
                 <Stack gap="xs">
                   <Text weight="medium">OmniRoute</Text>
                   <Text size="xs" muted>
-                    {local.omniroute.connections ?? 0} connections · {local.omniroute.aliases ?? 0} aliases
+                    {local.omniroute.connections ?? 0} 个连接 · {local.omniroute.aliases ?? 0} 个别名
                   </Text>
                 </Stack>
                 <Button variant={hasBoth ? 'outline' : 'solid'} tone="accent" size="sm" onPress={() => void importLocal('omni')}>
@@ -7140,7 +7160,7 @@ async function webchatAutoCapture(transport: 'deepseek-web' | 'qwen-web') {
         update(webchatLogins, (current) => current[transport]
           ? { ...current, [transport]: { ...current[transport], captured: true } }
           : current)
-        set(message, `Credentials captured (${result.summary?.token ?? '确定'}). Finish in the browser, then press Done.`)
+        set(message, `已捕获凭据（${result.summary?.token ?? '确定'}）。请在浏览器中完成登录，然后点击“完成”。`)
         await refreshWebchat()
         // Do not return here — keep the poll alive to refresh the credentials.
       }
@@ -7170,7 +7190,7 @@ async function webchatSetup(transport: 'deepseek-web' | 'qwen-web') {
       // No browser means no login session to attach to, so show the paste form
       // right away instead of pointing at a control that was never rendered.
       set(webchatPasteFor, transport)
-      set(message, `The browser could not start: ${(cause as Error).message}. Paste your auth JSON below.`)
+      set(message, `浏览器无法启动：${(cause as Error).message}。请在下方粘贴认证 JSON。`)
     }
   })
 }
@@ -7196,7 +7216,7 @@ async function webchatCapture(transport: 'deepseek-web' | 'qwen-web') {
       delete next[transport]
       return next
     })
-    set(message, `Credentials saved (${result.summary.token}, ${result.summary.cookie}).`)
+    set(message, `凭据已保存（${result.summary.token}，${result.summary.cookie}）。`)
   })
 }
 
@@ -7236,7 +7256,7 @@ async function webchatPaste(transport: 'deepseek-web' | 'qwen-web') {
     const result = await plugin.request('router.webchat.auth.paste', { provider: transport, json })
     set(webchatPasteFor, '')
     set(webchatPasteText, '')
-    set(message, `Credentials saved (${result.summary.token}).`)
+    set(message, `凭据已保存（${result.summary.token}）。`)
   })
 }
 
@@ -7324,7 +7344,7 @@ function WebChatService({ service }: { service: typeof WEBCHAT_SERVICES[number] 
               <Callout tone="accent" title="重新连接账号">
                 <Stack gap="xs">
                   <Text size="sm">
-                    Choose how to reconnect {service.name}. The current credentials stay saved until new ones are verified.
+                    选择如何重新连接 {service.name}。在验证新凭据之前，当前凭据会继续保留。
                   </Text>
                   <Row gap="xs" wrap>
                     <Button size="xs" variant="solid" tone="accent" disabled={Boolean(busy)} onPress={() => {
@@ -7340,7 +7360,7 @@ function WebChatService({ service }: { service: typeof WEBCHAT_SERVICES[number] 
                       粘贴认证 JSON
                     </Button>
                     <Button size="xs" variant="ghost" onPress={() => set(webchatReconnectFor, '')}>
-                      Cancel
+                      取消
                     </Button>
                   </Row>
                 </Stack>
