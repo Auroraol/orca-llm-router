@@ -7,15 +7,25 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const home = mkdtempSync(join(tmpdir(), 'orca-global-config-'))
+const tempDir = join(home, 'tmp')
+mkdirSync(tempDir, { recursive: true })
 const previousCodexHome = process.env.CODEX_HOME
 const previousXdgHome = process.env.XDG_CONFIG_HOME
+const previousHome = process.env.HOME
+const previousUserProfile = process.env.USERPROFILE
 const previousTmp = process.env.TMPDIR
+const previousTemp = process.env.TEMP
+const previousTmpWindows = process.env.TMP
 process.env.CODEX_HOME = join(home, 'codex')
 process.env.XDG_CONFIG_HOME = join(home, 'xdg')
+process.env.HOME = home
+process.env.USERPROFILE = home
 // worker/main.mjs derives OPENCODE_CONFIG_DIR from os.tmpdir() at import time.
-// Redirect TMPDIR too, or these tests clobber the real per-launch catalogs.
-process.env.TMPDIR = join(home, 'tmp')
-mkdirSync(process.env.TMPDIR, { recursive: true })
+// Windows 的 os.tmpdir() 使用 TEMP/TMP，三个变量都指向沙箱，
+// 否则这些测试会覆盖真实 %TEMP%\orca-llm-router 下的 catalog。
+process.env.TMPDIR = tempDir
+process.env.TEMP = tempDir
+process.env.TMP = tempDir
 
 const { applyGlobalAgentConfig, restoreGlobalAgentConfig, openCodeProfileRouted, codexProfileRouted } = await import('../worker/main.mjs')
 const { DEFAULT_CONFIG, normalizeConfig } = await import('../worker/sidecar.mjs')
@@ -48,8 +58,16 @@ test.after(() => {
   else process.env.CODEX_HOME = previousCodexHome
   if (previousXdgHome === undefined) delete process.env.XDG_CONFIG_HOME
   else process.env.XDG_CONFIG_HOME = previousXdgHome
+  if (previousHome === undefined) delete process.env.HOME
+  else process.env.HOME = previousHome
+  if (previousUserProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = previousUserProfile
   if (previousTmp === undefined) delete process.env.TMPDIR
   else process.env.TMPDIR = previousTmp
+  if (previousTemp === undefined) delete process.env.TEMP
+  else process.env.TEMP = previousTemp
+  if (previousTmpWindows === undefined) delete process.env.TMP
+  else process.env.TMP = previousTmpWindows
   rmSync(home, { recursive: true, force: true })
 })
 

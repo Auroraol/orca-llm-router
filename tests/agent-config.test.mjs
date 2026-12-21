@@ -8,17 +8,30 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const sandbox = mkdtempSync(join(tmpdir(), 'orca-agent-config-'))
+const tempDir = join(sandbox, 'tmp')
+mkdirSync(tempDir, { recursive: true })
 const previous = {
   HOME: process.env.HOME,
+  USERPROFILE: process.env.USERPROFILE,
   XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
-  TMPDIR: process.env.TMPDIR
+  TMPDIR: process.env.TMPDIR,
+  TEMP: process.env.TEMP,
+  TMP: process.env.TMP,
+  CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR
 }
 process.env.HOME = sandbox
+// Windows 的 os.homedir() 读取 USERPROFILE；同时设置避免测试写到真实用户目录。
+process.env.USERPROFILE = sandbox
 process.env.XDG_CONFIG_HOME = join(sandbox, 'xdg')
-process.env.TMPDIR = join(sandbox, 'tmp')
-mkdirSync(process.env.TMPDIR, { recursive: true })
+// Windows 的 os.tmpdir() 读取 TEMP/TMP 而不是 TMPDIR，三个都要隔离，
+// 否则 restoreAgentConfigs() 会读到真实 %TEMP%\orca-llm-router 的备份并回滚真实配置。
+process.env.TMPDIR = tempDir
+process.env.TEMP = tempDir
+process.env.TMP = tempDir
+delete process.env.CLAUDE_CONFIG_DIR
 
 const { AGENT_CONFIG_TARGETS, PI_AGENT_DIR, KILO_CONFIG_FILE, restoreAgentConfigs, writeAgentConfigs } = await import('../worker/agent-config.mjs')
+const { syntheticModelId } = await import('../worker/agent-catalog.mjs')
 
 test.after(() => {
   for (const [key, value] of Object.entries(previous)) {
@@ -138,5 +151,44 @@ test('a changed model list refreshes the published config in place', () => {
   const text = readFileSync(aider, 'utf8')
   assert.doesNotMatch(text, /demo\/old/)
   assert.match(text, /model: openai\/demo\/new/)
+  restoreAgentConfigs()
+})
+
+test('drops a stale Claude gateway model cache so newly added models are discovered', () => {
+  const cacheDir = join(sandbox, '.claude', 'cache')
+  const cacheFile = join(cacheDir, 'gateway-models.json')
+  mkdirSync(cacheDir, { recursive: true })
+  writeFileSync(cacheFile, JSON.stringify({
+    baseUrl: 'http://127.0.0.1:18080',
+    fetchedAt: Date.UTC(2026, 11, 18),
+    models: [{ id: syntheticModelId('demo/one'), display_name: 'demo/one' }]
+  }))
+
+  // 模型列表没有变化时保留缓存，避免每次保存配置都让 Claude 重新拉取模型列表。
+  writeAgentConfigs(null, { base: 'http://127.0.0.1:18080', token: 'orca-router', modelIds: ['demo/one'] })
+  assert.equal(existsSync(cacheFile), true)
+
+  // 网关地址变化（例如换端口）也要让旧缓存失效。
+  writeAgentConfigs(null, { base: 'http://127.0.0.1:18081', token: 'orca-router', modelIds: ['demo/one'] })
+  assert.equal(existsSync(cacheFile), false)
+
+  writeFileSync(cacheFile, JSON.stringify({
+    baseUrl: 'http://127.0.0.1:18080',
+    fetchedAt: Date.UTC(2026, 11, 18),
+    models: [{ id: syntheticModelId('demo/one'), display_name: 'demo/one' }]
+  }))
+
+  // 新增模型后缓存与网关目录不一致：删掉缓存，下次 Claude 会话会重新请求 /v1/models。
+  writeAgentConfigs(null, { base: 'http://127.0.0.1:18080', token: 'orca-router', modelIds: ['demo/one', 'demo/two'] })
+  assert.equal(existsSync(cacheFile), false)
+
+  // 旧版本缓存没写 display_name 时，用合成 id 解码后同样能判定一致。
+  writeFileSync(cacheFile, JSON.stringify({
+    baseUrl: 'http://127.0.0.1:18080',
+    fetchedAt: Date.UTC(2026, 11, 18),
+    models: [{ id: syntheticModelId('demo/one') }, { id: syntheticModelId('demo/two') }]
+  }))
+  writeAgentConfigs(null, { base: 'http://127.0.0.1:18080', token: 'orca-router', modelIds: ['demo/one', 'demo/two'] })
+  assert.equal(existsSync(cacheFile), true)
   restoreAgentConfigs()
 })

@@ -1,5 +1,7 @@
 // Pure-Node tests for the LLM Router gateway core (no Orca needed).
 // Run: node --test tests/
+// 必须在 worker 模块之前导入：它会把 HOME/tmpdir 指向测试沙箱。
+import './helpers/sandbox-env.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -4180,6 +4182,39 @@ test('GET /v1/models exposes context_length and max_output_tokens', async () => 
     assert.equal(byId.get('cloud/known').max_output_tokens, 65_536)
     assert.equal(byId.get('cloud/unknown').context_length, undefined)
     assert.equal(byId.get('fast').context_length, 1_000_000)
+  })
+})
+
+test('GET /v1/models lists enabled routes so agent pickers stay in sync', async () => {
+  const config = testConfig({
+    providers: [{
+      name: 'cloud',
+      baseUrl: 'https://cloud.example.com/v1',
+      protocols: ['openai_chat_completions'],
+      keys: [],
+      models: [{ id: 'known', contextWindow: 1_000_000, maxOutput: 65_536 }]
+    }],
+    routes: [
+      { name: 'coding', targets: [{ provider: 'cloud', model: 'known' }], strategy: 'ordered' },
+      { name: 'retired', targets: [{ provider: 'cloud', model: 'known' }], strategy: 'ordered', enabled: false }
+    ]
+  })
+  await withSidecar(config, async () => new Response('{}'), async (base) => {
+    const response = await fetch(`${base}/v1/models`)
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    const byId = new Map(body.data.map((model) => [model.id, model]))
+    assert.equal(byId.get('coding').owned_by, 'route')
+    assert.equal(byId.get('coding').context_length, 1_000_000)
+    assert.equal(byId.get('coding').max_output_tokens, 65_536)
+    assert.equal(byId.has('retired'), false)
+
+    // Claude Code 的网关发现走同一份 /v1/models，路由名也要出现在选择器里。
+    const discovery = await fetch(`${base}/v1/models`, { headers: { 'anthropic-version': '2023-06-01' } })
+    const discoveryBody = await discovery.json()
+    const displays = discoveryBody.data.map((model) => model.display_name)
+    assert.ok(displays.includes('coding'))
+    assert.ok(!displays.includes('retired'))
   })
 })
 

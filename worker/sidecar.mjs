@@ -4774,6 +4774,24 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
         })
       }
     }
+    // Enabled routes are routable selectors too (agents can send the route name
+    // as `model`), and the Codex/OpenCode catalogs publish them. Advertise them
+    // here as well so every picker built from /v1/models — Claude Code's gateway
+    // discovery included — stays in sync when a route is added or renamed.
+    for (const route of config.routes ?? []) {
+      const id = String(route?.name ?? '')
+      if (!id || route.enabled === false || seen.has(id)) continue
+      seen.add(id)
+      const limits = resolveSelectorLimits(config, id)
+      data.push({
+        id,
+        object: 'model',
+        owned_by: 'route',
+        ...(config.modelDescriptions?.[id] ? { description: config.modelDescriptions[id] } : {}),
+        ...(limits?.contextWindow ? { context_length: limits.contextWindow } : {}),
+        ...(limits?.maxOutput ? { max_output_tokens: limits.maxOutput } : {})
+      })
+    }
     for (const [alias, target] of Object.entries(config.aliases ?? {})) {
       if (!target || seen.has(alias)) continue
       seen.add(alias)

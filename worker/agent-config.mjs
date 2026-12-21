@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
+import { decodeSyntheticModelId } from './agent-catalog.mjs'
 
 const BEGIN = '# BEGIN Orca LLM Router agent provider'
 const END = '# END Orca LLM Router agent provider'
@@ -139,6 +140,39 @@ function applyJson(path, change) {
   if (next !== original) { remember(path); atomicWrite(path, next) }
 }
 
+// Claude Code caches the models it discovers from <base>/v1/models in
+// ~/.claude/cache/gateway-models.json (baseUrl, fetchedAt, models) and keeps
+// building its model picker from that cache until it expires. Codex reads its
+// generated catalog file on every launch, so a model added later shows up there
+// immediately but would stay invisible in Claude. Drop the cache whenever its
+// contents no longer match the catalog just published: the next Claude session
+// then re-fetches /v1/models (which serves the synthetic ids from
+// agent-catalog.mjs) and picks up the new models.
+function invalidateStaleClaudeGatewayCache(modelIds, root) {
+  const dir = process.env.CLAUDE_CONFIG_DIR || home('.claude')
+  const cacheFile = join(dir, 'cache', 'gateway-models.json')
+  if (!isFile(cacheFile)) return false
+  let cached
+  try { cached = JSON.parse(readFileSync(cacheFile, 'utf8')) } catch { return false }
+  if (!Array.isArray(cached?.models)) return false
+  // 端口/地址变了同样视为过期，否则旧 baseUrl 的模型列表会继续生效。
+  const cachedBase = typeof cached.baseUrl === 'string' ? cached.baseUrl.replace(/\/+$/, '') : ''
+  const baseChanged = Boolean(cachedBase) && cachedBase !== root
+  const cachedIds = new Set(cached.models.map((model) => {
+    const display = typeof model?.display_name === 'string' ? model.display_name : ''
+    return display || decodeSyntheticModelId(String(model?.id ?? ''))
+  }))
+  const expected = [...new Set(modelIds.map((id) => String(id)))]
+  const fresh = cachedIds.size === expected.length && expected.every((id) => cachedIds.has(id))
+  if (fresh && !baseChanged) return false
+  try {
+    rmSync(cacheFile, { force: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
 function tomlString(value) {
   return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
@@ -205,6 +239,7 @@ export function writeAgentConfigs(config, { base, token, modelIds = [] } = {}) {
       ['CLAUDE_CODE_SUBAGENT_MODEL', first]
     ] : [])
   ])
+  invalidateStaleClaudeGatewayCache(modelIds, root)
   written.push('claude')
 
   // Gemini CLI and Qwen Code read an OpenAI-compatible provider from their
