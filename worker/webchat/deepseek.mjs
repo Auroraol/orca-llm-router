@@ -49,12 +49,6 @@ function isReasoningFragment(fragment) {
   return fragment && (fragment.type === 'THINK' || fragment.type === 'REASONING') && typeof fragment.content === 'string'
 }
 
-function rebuildFragmentText(fragments) {
-  const responseText = fragments.filter(isAssistantOutputFragment).map((f) => f.content).join('')
-  const thinkText = fragments.filter(isReasoningFragment).map((f) => f.content).join('')
-  return { responseText, thinkText }
-}
-
 function applyResponsePatchOperations(ops, appendFragments) {
   if (!Array.isArray(ops)) return false
   let applied = false
@@ -193,16 +187,38 @@ export class DeepSeekWebTransport {
     let modelError = null
     let lastPath = null
     let buffer = ''
+    // Incremental fragment text: appending a fragment only extends
+    // the running text instead of re-joining every fragment on each stream event
+    // (which was quadratic in the number of fragments). A full snapshot resets
+    // the running text and recomputes it once.
+    let responseText = ''
+    let thinkText = ''
+    const addFragment = (fragment) => {
+      const copy = Object.assign({}, fragment)
+      fragments.push(copy)
+      if (isAssistantOutputFragment(copy)) responseText += copy.content
+      if (isReasoningFragment(copy)) thinkText += copy.content
+      return copy
+    }
 
     const rebuildFragmentState = () => {
-      const rebuilt = rebuildFragmentText(fragments)
-      if (rebuilt.responseText) fullContent = rebuilt.responseText
-      reasoningContent = rebuilt.thinkText
+      if (responseText) fullContent = responseText
+      reasoningContent = thinkText
+    }
+    const resetFragments = (value) => {
+      fragments.length = 0
+      responseText = ''
+      thinkText = ''
+      const incoming = Array.isArray(value) ? value : [value]
+      for (const fragment of incoming) {
+        if (fragment && typeof fragment === 'object') addFragment(fragment)
+      }
+      rebuildFragmentState()
     }
     const appendFragments = (value) => {
       const incoming = Array.isArray(value) ? value : [value]
       for (const fragment of incoming) {
-        if (fragment && typeof fragment === 'object') fragments.push(Object.assign({}, fragment))
+        if (fragment && typeof fragment === 'object') addFragment(fragment)
       }
       rebuildFragmentState()
     }
@@ -223,8 +239,7 @@ export class DeepSeekWebTransport {
         if (ev.v.response.message_id !== undefined) newMessageId = ev.v.response.message_id
         if (ev.v.response.content !== undefined) fullContent = ev.v.response.content
         if (Array.isArray(ev.v.response.fragments)) {
-          fragments.length = 0
-          appendFragments(ev.v.response.fragments)
+          resetFragments(ev.v.response.fragments)
         }
         if (ev.v.response.finish_reason !== undefined) finishReason = ev.v.response.finish_reason
       }
@@ -233,7 +248,10 @@ export class DeepSeekWebTransport {
       if (lastPath === 'response/fragments/-1/content' && ev.v !== undefined && typeof ev.v !== 'object') {
         if (fragments.length > 0) {
           const lastFragment = fragments[fragments.length - 1]
-          lastFragment.content = `${lastFragment.content || ''}${ev.v}`
+          const delta = `${ev.v}`
+          lastFragment.content = `${lastFragment.content || ''}${delta}`
+          if (isAssistantOutputFragment(lastFragment)) responseText += delta
+          if (isReasoningFragment(lastFragment)) thinkText += delta
           rebuildFragmentState()
         }
       }

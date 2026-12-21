@@ -1055,8 +1055,17 @@ async function refreshSettings(orca) {
   }
 }
 
+let effectiveConfigCache = null
+let effectiveConfigKey = null
 function effectiveConfig() {
-  return {
+  // The sidecar normalizes the config it receives; hand it the same object
+  // until config or one of the gateway settings actually changes so its
+  // WeakMap cache can hit on every request.
+  const key = [config, settings.port, settings.bindHost, settings.timeoutMs, settings.retries, settings.baseDelayMs]
+  if (effectiveConfigCache && effectiveConfigKey && key.every((value, index) => value === effectiveConfigKey[index])) {
+    return effectiveConfigCache
+  }
+  effectiveConfigCache = {
     ...config,
     port: settings.port,
     bindHost: settings.bindHost,
@@ -1064,6 +1073,8 @@ function effectiveConfig() {
     retries: settings.retries,
     baseDelayMs: settings.baseDelayMs
   }
+  effectiveConfigKey = key
+  return effectiveConfigCache
 }
 
 async function announce(orca, running, port) {

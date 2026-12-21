@@ -39,6 +39,7 @@ import { QwenWebTransport } from './webchat/qwen.mjs'
 import { createWebChatProvider } from './webchat/index.mjs'
 import { createRecoveredWebChat } from './webchat/recovery.mjs'
 import { solvePOW as solvePOWFn } from './webchat/pow.mjs'
+import { canTranslateStream, createCrossStreamTranslator } from './stream-translate.mjs'
 import {
   isWebChatTransport,
   webchatCatalog,
@@ -64,6 +65,31 @@ const KEY_LIMIT_WINDOWS = [
   ['ipm', 60_000, 'images'], ['iph', 3_600_000, 'images'], ['ipd', 86_400_000, 'images']
 ]
 const DOWNSTREAM_FALLBACK_STATUSES = (s) => s >= 400 && s < 600
+
+// The sidecar re-reads the same normalized config sections on every request
+// (scheduler, circuit breaker, cache, compression). Config objects are replaced
+// wholesale when edited, so memoizing each normalizer by its input object avoids
+// rebuilding the same small option objects several times per request.
+const weakMemo = (fn) => {
+  const cache = new WeakMap()
+  return (input) => {
+    if (input && typeof input === 'object') {
+      let value = cache.get(input)
+      if (value === undefined) {
+        value = fn(input)
+        cache.set(input, value)
+      }
+      return value
+    }
+    return fn(input)
+  }
+}
+const schedulerFor = weakMemo(normalizeScheduler)
+const circuitBreakerFor = weakMemo(normalizeCircuitBreaker)
+const providerHealthFor = weakMemo(normalizeProviderHealth)
+const compressionFor = weakMemo(normalizeCompression)
+const contextRelayFor = weakMemo(normalizeContextRelay)
+const responseCacheFor = weakMemo(normalizeResponseCache)
 
 // ---------------------------------------------------------------------------
 // Provider presets. Endpoints, protocols and default models are ported from
@@ -635,7 +661,23 @@ function migrateOneLegacyRoute(route, index) {
   }
 }
 
+// normalizeConfig deep-clones and rebuilds the whole config on every call. The
+// gateway used to pay that per request (and per status poll). Configs are
+// replaced wholesale when edited, so a WeakMap keyed by the input object is a
+// safe cache: a changed config object is simply a new key.
+const normalizedConfigCache = new WeakMap()
 export function normalizeConfig(input) {
+  const cacheable = input && typeof input === 'object' && !Array.isArray(input)
+  if (cacheable) {
+    const cached = normalizedConfigCache.get(input)
+    if (cached) return cached
+  }
+  const result = normalizeConfigUncached(input)
+  if (cacheable) normalizedConfigCache.set(input, result)
+  return result
+}
+
+function normalizeConfigUncached(input) {
   const source = input && typeof input === 'object' ? structuredClone(input) : {}
   let providers = source.providers ?? source.upstreams
   if (Array.isArray(source.upstreams) && !Array.isArray(source.providers)) {
@@ -2828,7 +2870,17 @@ export function keyUsageSnapshot(key, state, now = Date.now()) {
   }
 }
 
+// Request bodies are immutable between retries of the same request, so the
+// token/image estimates are memoized per body object. A body replaced by
+// compression/relay is a new object and gets computed fresh.
+const imageCountCache = new WeakMap()
+const estimateTokensCache = new WeakMap()
+
 function countImages(body) {
+  if (body && typeof body === 'object') {
+    const cached = imageCountCache.get(body)
+    if (cached !== undefined) return cached
+  }
   let count = 0
   const walk = (value) => {
     if (!value || typeof value !== 'object') return
@@ -2836,16 +2888,23 @@ function countImages(body) {
     for (const child of Object.values(value)) walk(child)
   }
   walk(body)
+  if (body && typeof body === 'object') imageCountCache.set(body, count)
   return count
 }
 
 export function estimateTokens(body) {
+  if (body && typeof body === 'object') {
+    const cached = estimateTokensCache.get(body)
+    if (cached !== undefined) return cached
+  }
   let text = ''
   if (body?.messages) text += JSON.stringify(body.messages)
   if (body?.input) text += typeof body.input === 'string' ? body.input : JSON.stringify(body.input)
   if (body?.instructions) text += String(body.instructions)
   if (body?.system) text += contentText(body.system)
-  return Math.max(1, Math.ceil(text.length / 4))
+  const estimate = Math.max(1, Math.ceil(text.length / 4))
+  if (body && typeof body === 'object') estimateTokensCache.set(body, estimate)
+  return estimate
 }
 
 // ---------------------------------------------------------------------------
@@ -3281,7 +3340,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
   }
 
   const providerCircuitAllows = (provider, config) => {
-    const rules = normalizeCircuitBreaker(config.circuitBreaker)
+    const rules = circuitBreakerFor(config.circuitBreaker)
     if (!rules.enabled) return { allowed: true }
     const circuit = circuitFor(provider.name)
     const timestamp = now()
@@ -3318,7 +3377,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     if (outcome === 'success') {
       const sample = Number(latencyMs)
       if (Number.isFinite(sample) && sample >= 0) {
-        const smoothing = normalizeProviderHealth(config?.providerHealth).smoothing
+        const smoothing = providerHealthFor(config?.providerHealth).smoothing
         entry.latencyMs = entry.samples === 0 ? sample : entry.latencyMs * (1 - smoothing) + sample * smoothing
         entry.samples += 1
       }
@@ -3337,7 +3396,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
   const recordProviderOutcome = (provider, outcome, config, latencyMs) => {
     recordHealthSample(provider, outcome, config, latencyMs)
     markRuntimeDirty()
-    const rules = normalizeCircuitBreaker(config.circuitBreaker)
+    const rules = circuitBreakerFor(config.circuitBreaker)
     if (!rules.enabled) return
     const circuit = circuitFor(provider.name)
     if (outcome === 'success') {
@@ -3366,8 +3425,8 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
   const providerHealthView = (providerName, timestamp, config) => {
     const entry = providerHealth.get(providerName)
     const circuit = providerCircuits.get(providerName)
-    const rules = normalizeCircuitBreaker(config.circuitBreaker)
-    const options = normalizeProviderHealth(config.providerHealth)
+    const rules = circuitBreakerFor(config.circuitBreaker)
+    const options = providerHealthFor(config.providerHealth)
     const open = circuit?.state === 'open' && circuit.openUntil > timestamp
     const failedSinceSuccess = Boolean(entry && entry.lastFailureAt > (entry.lastSuccessAt ?? 0))
     const degraded = Boolean(entry && failedSinceSuccess && entry.failures >= rules.failureThreshold)
@@ -3401,7 +3460,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
 
   const pickKey = (provider, config, estimatedTokens, imageCount, { allowCooling = false, model = '', affinity = '' } = {}) => {
     const timestamp = now()
-    const scheduler = normalizeScheduler(config.scheduler)
+    const scheduler = schedulerFor(config.scheduler)
     const bindingKey = scheduler.cacheAffinity && affinity
       ? `${provider.name}\u0000${model}\u0000${affinity}`
       : ''
@@ -3832,11 +3891,11 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
   // converts it to the client's protocol. Failures are returned as synthetic
   // error Responses (with .status / retry-after) so the router's existing
   // key-rotation and cooldown logic handles them like any other upstream.
-  async function webchatForwardOnce({ target, provider, clientProtocol, body, path, wantsStream, affinityKey, config }) {
+  async function webchatForwardOnce({ target, provider, clientProtocol, body, path, wantsStream, affinityKey, config, clientSignal = null }) {
     // Bound memory over a long-running gateway: evict idle web-chat sessions
     // periodically (cheap relative to an upstream call).
     if (++webchatRequestCount % 50 === 0) webchatSessions.sweepIdle()
-    const upstreamBody = body ? structuredClone(body) : null
+    const upstreamBody = body ? { ...body } : null
     if (upstreamBody && target.model) upstreamBody.model = target.model
     let openaiBody = upstreamBody
     if (clientProtocol !== 'openai' || !isChatPath(path)) {
@@ -3859,7 +3918,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
       // retry loop then emits the documented 420 / router_exhausted response
       // (including Retry-After) instead of a generic upstream failure.
       if (selection?.exhausted) {
-        const scheduler = normalizeScheduler(config.scheduler)
+        const scheduler = schedulerFor(config.scheduler)
         return {
           error: {
             status: scheduler.exhaustedStatus,
@@ -3884,7 +3943,10 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     const session = webchatSessions.getOrCreate(sessionKey)
     webchatSessions.prepareForPrompt(sessionKey) // roll over depth/TTL (resets id when stale)
 
-    const webFetch = scopedFetch(target.vpn, config)
+    const baseWebFetch = scopedFetch(target.vpn, config)
+    const webFetch = clientSignal
+      ? (url, init = {}) => baseWebFetch(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, clientSignal]) : clientSignal })
+      : baseWebFetch
     const transport = provider.transport === 'deepseek-web'
       ? new DeepSeekWebTransport({ creds, fetchFn: webFetch, solvePOW, now, log: onLog ?? (() => {}) })
       : new QwenWebTransport({ creds, fetchFn: webFetch, now, log: onLog ?? (() => {}) })
@@ -3926,7 +3988,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     }
   }
 
-  async function forwardOnce(target, clientProtocol, path, body, incoming, { rawBody, wantsStreamHint, allowCooling = false, affinityKey = '', config: passedConfig } = {}) {
+  async function forwardOnce(target, clientProtocol, path, body, incoming, { rawBody, wantsStreamHint, allowCooling = false, affinityKey = '', config: passedConfig, clientSignal = null } = {}) {
     const config = passedConfig ?? configRef()
     const provider = target.provider
     const responseProtocol = targetProtocol(provider, clientProtocol)
@@ -3934,7 +3996,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     const chat = isChatPath(path)
     const wantsStream = wantsStreamHint ?? body?.stream === true
     if (isWebChatTransport(provider)) {
-      return webchatForwardOnce({ target, provider, clientProtocol, body, path, wantsStream, affinityKey, config })
+      return webchatForwardOnce({ target, provider, clientProtocol, body, path, wantsStream, affinityKey, config, clientSignal })
     }
     const geminiStreamUpstream = responseProtocol === 'gemini' && clientProtocol === 'gemini' && wantsStream === true
     let targetPath = path
@@ -3942,7 +4004,9 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     else if (responseProtocol !== clientProtocol && chat) targetPath = canonicalPath(responseProtocol, path)
     else if (responseProtocol !== clientProtocol && !chat) targetPath = path
     const url = joinUpstreamUrl(baseUrl, targetPath)
-    let upstreamBody = body ? structuredClone(body) : null
+    // Shallow copy: only the top-level `model`/`stream` fields are changed below,
+    // so there is no need to deep-clone a large conversation on every attempt.
+    let upstreamBody = body ? { ...body } : null
     // Codex sends apply_patch/code-mode as grammar-constrained custom tools.
     // Keep the grammar only for endpoints known to accept it; everyone else
     // gets the text-format custom tool the Responses spec also allows.
@@ -3962,17 +4026,25 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     // model id, so never leak the routing prefix or alias upstream.
     if (upstreamBody && target.model) upstreamBody.model = target.model
     let bufferForStream = false
+    let crossStream = false
     let payload = null
     if (upstreamBody != null && chat) {
       if (responseProtocol !== clientProtocol) {
         const translated = translateRequest(upstreamBody, clientProtocol, responseProtocol)
         if (wantsStream && responseProtocol === 'gemini') delete translated.stream
-        else if (wantsStream) translated.stream = false
+        else if (wantsStream && canTranslateStream(responseProtocol, clientProtocol)) {
+          // Keep streaming upstream and translate SSE incrementally; the old
+          // path asked for stream:false and buffered the whole answer.
+          translated.stream = true
+          crossStream = true
+        } else if (wantsStream) translated.stream = false
         payload = JSON.stringify(translated)
-        bufferForStream = wantsStream && clientProtocol !== 'gemini'
+        // Fallback only: some providers ignore stream:true and answer with a
+        // plain JSON body; keep the buffered SSE path for that case.
+        if (wantsStream) bufferForStream = clientProtocol !== 'gemini'
       } else {
         if (responseProtocol === 'gemini' && wantsStream) {
-          const translated = structuredClone(upstreamBody)
+          const translated = { ...upstreamBody }
           delete translated.stream
           payload = JSON.stringify(translated)
           bufferForStream = false
@@ -3985,8 +4057,11 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     } else if (rawBody != null && rawBody.length) {
       payload = rawBody
     }
-    const estimated = estimateTokens(upstreamBody)
-    const imageCount = countImages(upstreamBody)
+    // Token/image estimates depend only on the request content; compute them
+    // from the per-request body (not the shallow copy) so retries reuse the
+    // cached value instead of serializing the conversation again.
+    const estimated = estimateTokens(body ?? upstreamBody)
+    const imageCount = countImages(body ?? upstreamBody)
     const selection = pickKey(provider, config, estimated, imageCount, { allowCooling, model: target.model, affinity: affinityKey })
     const key = selection.key
     const headers = buildHeaders(provider, key, incoming, responseProtocol)
@@ -3999,7 +4074,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
         return { error: { status: 502, message: `no usable credential for provider '${provider.name}' (missing secret for selected key)` } }
       }
     } else if (hasConfiguredSecrets && selection.exhausted) {
-      const scheduler = normalizeScheduler(config.scheduler)
+      const scheduler = schedulerFor(config.scheduler)
       return {
         error: {
           status: scheduler.exhaustedStatus,
@@ -4012,16 +4087,30 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     // the provider side; client gateway auth is still never forwarded upstream.
     // A route's VPN applies to the whole upstream exchange, including streams.
     const upstreamFetch = scopedFetch(target.vpn, config)
+    const timeoutSignal = AbortSignal.timeout(config.timeoutMs ?? 600000)
     const upstreamRes = await upstreamFetch(url, {
       method: incoming.method,
       headers,
       body: payload != null && (Buffer.isBuffer(payload) ? payload.length : String(payload).length) ? payload : undefined,
-      signal: AbortSignal.timeout(config.timeoutMs ?? 600000)
+      signal: clientSignal ? AbortSignal.any([timeoutSignal, clientSignal]) : timeoutSignal
     })
-    return { upstreamRes, responseProtocol, forwardedModel: target.model, key, bufferForStream, wantsStream, targetPath }
+    return { upstreamRes, responseProtocol, forwardedModel: target.model, key, bufferForStream, crossStream, wantsStream, targetPath, estimatedTokens: estimated }
   }
 
   async function pipe(req, res) {
+    // Cancel the upstream attempt when the client goes away (Ctrl+C, closed
+    // editor) instead of burning tokens on a response nobody will read.
+    const abortController = new AbortController()
+    const onClientClose = () => { if (!res.writableEnded) abortController.abort() }
+    res.once('close', onClientClose)
+    try {
+      await pipeInner(req, res, abortController.signal)
+    } finally {
+      res.off('close', onClientClose)
+    }
+  }
+
+  async function pipeInner(req, res, clientSignal) {
     const config = configRef()
     const chunks = []
     let bodyBytes = 0
@@ -4113,7 +4202,10 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     }
 
     // Apply routing rules (conditions + rewrites) to a mutable copy.
-    const workingBody = body ? structuredClone(body) : null
+    // The parsed body is request-local and nothing below reads the original
+    // again, so rules and rewrites can work on it directly instead of cloning
+    // a potentially multi-megabyte payload.
+    const workingBody = body
     if (workingBody?.model) workingBody.model = decodeSyntheticModelId(workingBody.model)
     else if (workingBody && requestedModel) workingBody.model = requestedModel
     const headers = {}
@@ -4169,7 +4261,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
       timestamp: now()
     })
     if (orderedChain.length && affinityKey && rankByHealth) {
-      const scheduler = normalizeScheduler(config.scheduler)
+      const scheduler = schedulerFor(config.scheduler)
       if (scheduler.cacheAffinity) {
         providerAffinity.set(affinityKey, { provider: orderedChain[0].provider.name, at: now() })
         pruneProviderAffinity(scheduler.cacheAffinityTtlMs)
@@ -4178,7 +4270,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     // A route stays on the target that last served it until that target fails.
     // The pin is applied after health ranking so it wins over a latency wobble,
     // but a failed target is demoted by health/circuit state on the next request.
-    const schedulerOptions = normalizeScheduler(config.scheduler)
+    const schedulerOptions = schedulerFor(config.scheduler)
     const routePinKey = matchedRoute ? `${matchedRoute.name}\0${affinityKey || 'anon'}` : null
     if (routePinKey && orderedChain.length > 1) {
       const pin = routeAffinity.get(routePinKey)
@@ -4195,9 +4287,9 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     // Compression runs on the post-rule body. Context relay is applied per
     // attempt when the chain moves to another target. The response cache is
     // keyed by the exact transformed request and the first resolved target.
-    const compressionOptions = normalizeCompression(config.compression)
-    const relayOptions = normalizeContextRelay(config.contextRelay)
-    const cacheOptions = normalizeResponseCache(config.responseCache)
+    const compressionOptions = compressionFor(config.compression)
+    const relayOptions = contextRelayFor(config.contextRelay)
+    const cacheOptions = responseCacheFor(config.responseCache)
     let routedBody = workingBody
     let compressionInfo = null
     if (optimizableChat && workingBody && compressionOptions.enabled) {
@@ -4307,6 +4399,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
     let sawCircuitOpen = false
     let circuitRetryAfterMs = 0
     let madeAttempt = false
+    let responseStarted = false
     let exhaustedReason = ''
     const startedTotal = now()
 
@@ -4361,12 +4454,13 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
           lastStatus = 503
           break
         }
+        if (clientSignal?.aborted) break
         const started = now()
         try {
           const forwarded = await forwardOnce(
             { provider: target.provider, model: target.model, vpn: target.vpn },
             clientProtocol, path, attemptBody, req,
-            { rawBody, wantsStreamHint: wantsStream, allowCooling: attempt > 0 && lastStatus === 429, affinityKey, config }
+            { rawBody, wantsStreamHint: wantsStream, allowCooling: attempt > 0 && lastStatus === 429, affinityKey, config, clientSignal }
           )
           if (forwarded?.error) {
             const errorStatus = forwarded.error.status ?? 502
@@ -4388,12 +4482,12 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
             if (attempt < targetAttempts - 1) {
               const delay = (config.baseDelayMs ?? 200) * 2 ** attempt
               delaysMs.push(delay)
-              await sleep(delay)
+              await abortableSleep(delay, clientSignal)
               continue
             }
             break
           }
-          const { upstreamRes, responseProtocol, forwardedModel, key, bufferForStream } = forwarded
+          const { upstreamRes, responseProtocol, forwardedModel, key, bufferForStream, crossStream } = forwarded
           madeAttempt = true
           const status = upstreamRes.status
           // Time to response headers is the speed sample; consuming the body is
@@ -4421,7 +4515,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
             if (moreAttemptsHere) {
               const delay = retryDelayMs(upstreamRes.headers.get('retry-after'), config.baseDelayMs ?? 200, attempt)
               delaysMs.push(delay)
-              await sleep(delay)
+              await abortableSleep(delay, clientSignal)
               continue
             }
             break
@@ -4484,7 +4578,8 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
             ...(cacheStatus ? { 'x-router-cache': cacheStatus } : {})
           }
           const capture = cachePlan && cacheStatus === 'miss' ? createResponseCapture(res, 1_048_576) : null
-          await streamResponse(upstreamRes, responseProtocol, clientProtocol, capture ? capture.res : res, forwardedModel, bufferForStream, target.provider, key, entry, { config, routingHeaders, chatRequest, wantsStream: forwarded.wantsStream })
+          responseStarted = true
+          await streamResponse(upstreamRes, responseProtocol, clientProtocol, capture ? capture.res : res, forwardedModel, bufferForStream, target.provider, key, entry, { config, routingHeaders, chatRequest, wantsStream: forwarded.wantsStream, crossStream: forwarded.crossStream, estimatedTokens: forwarded.estimatedTokens })
           if (capture && status < 400) {
             const captured = capture.result()
             if (captured) {
@@ -4505,6 +4600,13 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
           if (auth.state) recordClientUsage(auth.state, entry.tokens, clientImageCount)
           return
         } catch (error) {
+          if (clientSignal?.aborted) {
+            // The caller disconnected: stop here without counting a provider
+            // failure or trying another key/target.
+            lastStatus = 499
+            lastErrorBody = JSON.stringify({ error: { message: 'client disconnected' } })
+            break
+          }
           madeAttempt = true
           recordProviderOutcome(target.provider, 'failure', config)
           attempts.push(`${attemptKey}#${error?.name ?? 'error'}`)
@@ -4513,14 +4615,26 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
           if (attempt < targetAttempts - 1) {
             const delay = (config.baseDelayMs ?? 200) * 2 ** attempt
             delaysMs.push(delay)
-            await sleep(delay)
+            await abortableSleep(delay, clientSignal)
             continue
           }
         }
       }
+      if (clientSignal?.aborted) break
     }
 
-    const scheduler = normalizeScheduler(config.scheduler)
+    if (clientSignal?.aborted) {
+      // Client went away mid-request: record the cancelled request once (the
+      // success log above already covers a stream that had started), without
+      // writing to a dead socket.
+      if (!responseStarted) {
+        log({ upstream: null, resolvedProvider: null, route: routeName, agent, requestModel: requestedModel, resolvedModel: effectiveModel, protocol: clientProtocol, stream: wantsStream, errorCode: 'client_closed', status: 499, latencyMs: now() - startedTotal, attempts, failures, error: 'client disconnected', requestBody: routedBody, requestHeaders: redactValue(req.headers) }, { config, status: 499 })
+      }
+      if (!res.writableEnded) { try { res.end() } catch { /* socket already closed */ } }
+      return
+    }
+
+    const scheduler = schedulerFor(config.scheduler)
     const allCircuitOpen = sawCircuitOpen && !madeAttempt
     const allExhausted = sawExhausted && !madeAttempt && !allCircuitOpen
     const finalStatus = allExhausted ? scheduler.exhaustedStatus : allCircuitOpen ? 503 : lastStatus
@@ -4585,6 +4699,14 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
   }
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  // Sleep that ends early when the client disconnects during a retry backoff.
+  const abortableSleep = (ms, signal) => new Promise((resolve) => {
+    if (!signal) { setTimeout(resolve, ms); return }
+    if (signal.aborted) { resolve(); return }
+    const timer = setTimeout(done, ms)
+    function done() { clearTimeout(timer); signal.removeEventListener('abort', done); resolve() }
+    signal.addEventListener('abort', done, { once: true })
+  })
   function retryAfterForChain(chain) {
     const timestamp = now()
     let earliest = Infinity
@@ -4604,7 +4726,7 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
   }
   const configRef = () => normalizeConfig(getConfig())
 
-  async function streamResponse(upstreamRes, responseProtocol, clientProtocol, res, model, bufferForStream, provider, key, entry, { config, routingHeaders, chatRequest = true, wantsStream = false } = {}) {
+  async function streamResponse(upstreamRes, responseProtocol, clientProtocol, res, model, bufferForStream, provider, key, entry, { config, routingHeaders, chatRequest = true, wantsStream = false, crossStream = false, estimatedTokens = 0 } = {}) {
     const isStream = (upstreamRes.headers.get('content-type') ?? '').includes('text/event-stream')
     const pricing = provider?.pricing?.[model] ?? provider?.pricing?.default
     const tokensFor = (payload) => {
@@ -4712,7 +4834,20 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
       res.end(raw)
       return
     }
-    // Same-protocol streaming: forward chunks as they arrive while watching for usage.
+    // Streaming path. Same-protocol streams forward chunks untouched; cross-
+    // protocol streams (when canTranslateStream allowed stream:true) translate
+    // each upstream event into the client's protocol as it arrives.
+    const resOpen = () => res && !res.writableEnded && !res.destroyed
+    const translator = crossStream && upstreamRes.status < 400 && canTranslateStream(responseProtocol, clientProtocol)
+      ? createCrossStreamTranslator({
+          from: responseProtocol,
+          to: clientProtocol,
+          model,
+          now,
+          inputTokensEstimate: estimatedTokens,
+          write: (chunk) => { if (resOpen()) res.write(chunk) }
+        })
+      : null
     const reader = upstreamRes.body.getReader()
     const decoder = new TextDecoder()
     let pending = ''
@@ -4727,10 +4862,15 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
         pending = pending.slice(index + 1)
         if (!line.startsWith('data:')) continue
         const payload = line.slice(5).trim()
-        if (!payload || payload === '[DONE]') continue
+        if (!payload) continue
+        if (payload === '[DONE]') {
+          translator?.done()
+          continue
+        }
         let event = null
         try { event = JSON.parse(payload) } catch { continue }
         streamTokens = mergeStreamUsage(streamTokens, event, responseProtocol)
+        translator?.push(event)
       }
     }
     for (;;) {
@@ -4738,11 +4878,15 @@ export function createSidecar({ getConfig, getSecret, fetchImpl, onLog, now = Da
       if (done) break
       const text = decoder.decode(value, { stream: true })
       observe(text)
-      res.write(text)
+      if (translator) continue
+      if (resOpen()) res.write(text)
     }
     const tail = decoder.decode()
     if (tail) observe(tail)
-    res.end()
+    if (translator) {
+      translator.finish()
+    }
+    if (resOpen()) res.end()
     if (captured) entry.responseBody = safeCaptureBody(captured)
     if (upstreamRes.status < 400) {
       if (streamTokens) applyUsage(entry, streamTokens, computeCost(pricing, streamTokens, provider, model))

@@ -1673,9 +1673,68 @@ test('streams an Anthropic-shaped response from an OpenAI provider', async () =>
     assert.match(res.headers.get('content-type') ?? '', /text\/event-stream/)
     const body = await res.text()
     assert.match(body, /hello/)
-    // Cross-protocol streaming is buffered upstream and re-emitted in the client shape.
-    assert.equal(forwarded.stream, false)
+    // Cross-protocol streaming now asks the upstream to stream; this mock
+    // answers with a plain JSON body, so the buffered fallback re-emits SSE in
+    // the client shape. Incremental translation is covered below.
+    assert.equal(forwarded.stream, true)
     assert.equal(forwarded.model, 'deepseek-chat')
+    assert.deepEqual(sidecar.logs[0].tokens, { input: 4, output: 2, cache: 0 })
+  })
+})
+
+test('translates a cross-protocol SSE stream incrementally as chunks arrive', async () => {
+  const encoder = new TextEncoder()
+  let upstreamBody = null
+  let controllerRef = null
+  await withSidecar(testConfig(), async (url, init) => {
+    upstreamBody = JSON.parse(init.body)
+    const stream = new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        controller.enqueue(encoder.encode('data: {"id":"r1","choices":[{"delta":{"content":"hel"}}]}\n\n'))
+        controller.enqueue(encoder.encode('data: {"id":"r1","choices":[{"delta":{"content":"lo"}}]}\n\n'))
+      }
+    })
+    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  }, async (base, sidecar) => {
+    const res = await fetch(`${base}/v1/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'deepseek/deepseek-chat', max_tokens: 8, stream: true, messages: [{ role: 'user', content: 'hi' }] })
+    })
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('content-type') ?? '', /text\/event-stream/)
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let firstChunk = ''
+    let firstAt = null
+    // The first text delta must be readable BEFORE the upstream stream ends.
+    while (!firstChunk.includes('text_delta')) {
+      const { done, value } = await reader.read()
+      if (done) break
+      firstChunk += decoder.decode(value, { stream: true })
+    }
+    assert.match(firstChunk, /message_start/)
+    assert.match(firstChunk, /"text":"hel"/)
+    assert.equal(controllerRef.desiredSize !== null, true)
+    firstAt = true
+    // Finish the upstream stream and read the rest.
+    controllerRef.enqueue(encoder.encode('data: {"id":"r1","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2}}\n\n'))
+    controllerRef.enqueue(encoder.encode('data: [DONE]\n\n'))
+    controllerRef.close()
+    let rest = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      rest += decoder.decode(value, { stream: true })
+    }
+    const tail = decoder.decode()
+    const full = firstChunk + rest + tail
+    assert.equal(firstAt, true)
+    assert.match(full, /message_stop/)
+    assert.match(full, /"text":"lo"/)
+    assert.equal(upstreamBody.stream, true)
+    assert.equal(upstreamBody.model, 'deepseek-chat')
     assert.deepEqual(sidecar.logs[0].tokens, { input: 4, output: 2, cache: 0 })
   })
 })
@@ -4303,3 +4362,238 @@ test('modelsDevWindowsForConfig matches base URL and dated model ids', () => {
   assert.equal(windows[`url:${baseUrl}\u0000glm-5.3`], undefined)
 })
 
+
+// ---------------------------------------------------------------------------
+// Hot-path optimizations: cross-protocol streaming, disconnect abort, config memo
+// ---------------------------------------------------------------------------
+
+test('normalizeConfig returns a cached result for the same input object and recomputes for a new one', () => {
+  const input = { version: 3, providers: [{ name: 'p', baseUrl: 'https://p.test/v1', protocols: ['openai'], models: [{ id: 'm' }] }], routes: [], aliases: {} }
+  const first = normalizeConfig(input)
+  assert.equal(normalizeConfig(input), first, 'same input object reuses the normalized config')
+  const changed = { ...input, retries: 9 }
+  const second = normalizeConfig(changed)
+  assert.notEqual(second, first)
+  assert.equal(second.retries, 9)
+})
+
+test('client disconnect aborts the upstream request and records 499 without retrying', async () => {
+  const config = testConfig()
+  let calls = 0
+  let upstreamSignal = null
+  const sidecar = createSidecar({
+    getConfig: () => config,
+    getSecret: () => null,
+    fetchImpl: async (url, init) => {
+      calls++
+      upstreamSignal = init.signal
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(init.signal.reason ?? new Error('aborted'))
+        if (init.signal?.aborted) onAbort()
+        else init.signal?.addEventListener('abort', onAbort, { once: true })
+      })
+    },
+    onLog: () => {},
+    now: Date.now
+  })
+  const addr = await sidecar.start('127.0.0.1', 0)
+  try {
+    const controller = new AbortController()
+    const pending = fetch(`http://127.0.0.1:${addr.port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'deepseek/deepseek-chat', messages: [{ role: 'user', content: 'hi' }] }),
+      signal: controller.signal
+    }).catch((error) => error)
+    // Wait until the upstream fetch has started, then drop the client.
+    for (let i = 0; i < 100 && !upstreamSignal; i++) await new Promise((r) => setTimeout(r, 5))
+    assert.ok(upstreamSignal, 'upstream fetch should have started')
+    controller.abort()
+    await pending
+    for (let i = 0; i < 200 && !sidecar.logs.length; i++) await new Promise((r) => setTimeout(r, 5))
+    assert.equal(calls, 1, 'no retry after the client disconnected')
+    assert.equal(upstreamSignal.aborted, true, 'the upstream fetch signal is aborted')
+    assert.equal(sidecar.logs.at(-1).status, 499)
+    assert.equal(sidecar.logs.at(-1).errorCode, 'client_closed')
+  } finally {
+    await sidecar.stop()
+  }
+})
+
+test('stream-translate: OpenAI SSE to Anthropic streams text live and flushes tool calls at the end', async () => {
+  const { createCrossStreamTranslator } = await import('../worker/stream-translate.mjs')
+  const out = []
+  const tr = createCrossStreamTranslator({ from: 'openai', to: 'anthropic', model: 'm', write: (chunk) => out.push(chunk) })
+  tr.push({ id: 'r1', choices: [{ delta: { role: 'assistant', content: 'Hi ' } }] })
+  assert.match(out.join(''), /message_start/)
+  assert.match(out.join(''), /"text":"Hi "/)
+  const beforeFinish = out.join('')
+  tr.push({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read', arguments: '{"a":' } }] } }] })
+  assert.equal(out.join(''), beforeFinish + '', 'partial tool arguments are not emitted mid-stream')
+  tr.push({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] }, finish_reason: 'tool_calls' }] })
+  tr.push({ choices: [], usage: { prompt_tokens: 3, completion_tokens: 4 } })
+  tr.done()
+  const text = out.join('')
+  assert.match(text, /"type":"tool_use"/)
+  assert.match(text, /"name":"read"/)
+  assert.match(text, /partial_json":"\{\\"a\\":1\}"/)
+  assert.match(text, /"stop_reason":"tool_calls"/)
+  assert.match(text, /"output_tokens":4/)
+  assert.match(text, /message_stop/)
+})
+
+test('stream-translate: Anthropic SSE to Responses emits text deltas and completes with tools', async () => {
+  const { createCrossStreamTranslator } = await import('../worker/stream-translate.mjs')
+  const out = []
+  const tr = createCrossStreamTranslator({ from: 'anthropic', to: 'responses', model: 'm', write: (chunk) => out.push(chunk) })
+  tr.push({ type: 'message_start', message: { id: 'msg_1', usage: { input_tokens: 5 } } })
+  tr.push({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
+  tr.push({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hey' } })
+  assert.match(out.join(''), /response\.output_text\.delta/)
+  assert.match(out.join(''), /"delta":"hey"/)
+  tr.push({ type: 'content_block_stop', index: 0 })
+  tr.push({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'shell', input: {} } })
+  tr.push({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"cmd":"ls"}' } })
+  tr.push({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 6 } })
+  tr.push({ type: 'message_stop' })
+  const text = out.join('')
+  assert.match(text, /response\.completed/)
+  assert.match(text, /"type":"function_call"/)
+  assert.match(text, /"name":"shell"/)
+  assert.match(text, /"output_tokens":6/)
+  assert.match(text, /data: \[DONE\]/)
+})
+
+test('a cross-protocol Responses stream forwarded to an OpenAI chat client translates live', async () => {
+  const encoder = new TextEncoder()
+  const config = testConfig({
+    providers: [{ name: 'responses', baseUrl: 'https://responses.example.test/v1', protocols: ['responses'], models: [{ id: 'm' }], keys: [] }]
+  })
+  let seenBody = null
+  let controllerRef = null
+  await withSidecar(config, async (url, init) => {
+    seenBody = JSON.parse(init.body)
+    assert.match(url, /\/v1\/responses$/)
+    return new Response(new ReadableStream({
+      start(controller) {
+        controllerRef = controller
+        controller.enqueue(encoder.encode('event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"part1"}\n\n'))
+      }
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  }, async (base, sidecar) => {
+    const res = await fetch(`${base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'responses/m', stream: true, messages: [{ role: 'user', content: 'hi' }] })
+    })
+    assert.equal(res.status, 200)
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let seen = ''
+    while (!seen.includes('part1')) {
+      const { done, value } = await reader.read()
+      if (done) break
+      seen += decoder.decode(value, { stream: true })
+    }
+    assert.match(seen, /chat\.completion\.chunk/)
+    assert.match(seen, /"content":"part1"/)
+    controllerRef.enqueue(encoder.encode('event: response.completed\ndata: {"type":"response.completed","response":{"id":"r1","status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":1}}}\n\n'))
+    controllerRef.close()
+    for (;;) {
+      const { done } = await reader.read()
+      if (done) break
+    }
+    assert.equal(seenBody.stream, true)
+    assert.equal(seenBody.model, 'm')
+    assert.deepEqual(sidecar.logs[0].tokens, { input: 2, output: 1, cache: 0 })
+  })
+})
+
+test('stream-translate: OpenAI SSE to Responses keeps apply_patch as a custom tool call', async () => {
+  const { createCrossStreamTranslator } = await import('../worker/stream-translate.mjs')
+  const out = []
+  const tr = createCrossStreamTranslator({ from: 'openai', to: 'responses', model: 'm', write: (chunk) => out.push(chunk) })
+  tr.push({ id: 'r1', choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_p', type: 'function', function: { name: 'apply_patch', arguments: '{"input":"*** Begin Patch\\n*** End Patch\\n"}' } }] }, finish_reason: 'tool_calls' }] })
+  tr.done()
+  const text = out.join('')
+  assert.match(text, /"type":"custom_tool_call"/)
+  assert.match(text, /response\.custom_tool_call_input\.done/)
+  assert.match(text, /\*\*\* Begin Patch/)
+})
+
+test('a web-chat streaming response is re-emitted as SSE chunks when the client asks for stream', async () => {
+  const config = {
+    version: 3,
+    token: 'orca-router',
+    providers: [{
+      name: 'deepseek-web',
+      displayName: 'DeepSeek Web',
+      transport: 'deepseek-web',
+      protocols: ['openai'],
+      models: [{ id: 'deepseek-chat' }],
+      keys: [{ id: 'k1', secretKey: 'ds-auth', enabled: true }]
+    }],
+    routes: [],
+    aliases: {}
+  }
+  const jsonResponse = (obj) => ({ status: 200, ok: true, headers: { get: () => 'application/json' }, text: async () => JSON.stringify(obj), body: null })
+  const sse = [
+    'data: {"response_message_id":"msg-1"}\n\n',
+    'data: {"p":"response/fragments","v":[{"type":"RESPONSE","content":"Hel"}]}\n\n',
+    'data: {"p":"response/fragments","v":[{"type":"RESPONSE","content":"lo"}]}\n\n',
+    'data: {"finish_reason":"stop"}\n\n'
+  ].join('')
+  const fetchImpl = async (url) => {
+    if (url.includes('create_pow_challenge')) return jsonResponse({ data: { biz_data: { challenge: { algorithm: 'x', challenge: 'c', salt: 's', expire_at: 1, difficulty: 1, signature: 'sig' } } } })
+    if (url.includes('chat_session/create')) return jsonResponse({ data: { biz_data: { chat_session: { id: 'sess-1' } } } })
+    if (url.includes('chat/completion')) return {
+      status: 200, ok: true, headers: { get: () => 'text/event-stream' }, text: async () => sse,
+      body: new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(sse)); c.close() } })
+    }
+    throw new Error('unexpected ' + url)
+  }
+  const sidecar = createSidecar({
+    getConfig: () => config,
+    getSecret: (k) => (k === 'ds-auth' ? { token: 't', cookie: 'c' } : null),
+    fetchImpl,
+    onLog: () => {},
+    solvePOW: async () => 42
+  })
+  const addr = await sidecar.start('127.0.0.1', 0)
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/v1/chat/completions`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'deepseek-chat', stream: true, messages: [{ role: 'user', content: 'hi' }] })
+    })
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('content-type') ?? '', /text\/event-stream/)
+    const text = await res.text()
+    assert.match(text, /"content":"Hello"/)
+    assert.match(text, /data: \[DONE\]/)
+  } finally {
+    await sidecar.stop()
+  }
+})
+
+test('deepseek fragment accumulation stays linear and exact across streamed fragment updates', async () => {
+  const { DeepSeekWebTransport } = await import('../worker/webchat/deepseek.mjs')
+  const jsonResponse = (obj) => ({ status: 200, ok: true, headers: { get: () => 'application/json' }, text: async () => JSON.stringify(obj), body: null })
+  const events = ['data: {"response_message_id":"m1"}\n\n']
+  for (let i = 0; i < 300; i++) {
+    events.push(`data: ${JSON.stringify({ p: 'response/fragments', v: [{ type: 'RESPONSE', content: String(i % 10) }] })}\n\n`)
+  }
+  events.push('data: {"p":"response/fragments/-1/content","v":"-tail"}\n\n')
+  events.push('data: {"finish_reason":"stop"}\n\n')
+  const sse = events.join('')
+  const fetchFn = async (url) => {
+    if (url.includes('create_pow_challenge')) return jsonResponse({ data: { biz_data: { challenge: { algorithm: 'x', challenge: 'c', salt: 's', expire_at: 1, difficulty: 1, signature: 'sig' } } } })
+    if (url.includes('chat_session/create')) return jsonResponse({ data: { biz_data: { chat_session: { id: 's1' } } } })
+    return { status: 200, ok: true, headers: { get: () => 'text/event-stream' }, text: async () => sse, body: new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(sse)); c.close() } }) }
+  }
+  const transport = new DeepSeekWebTransport({ creds: { token: 't', cookie: 'c' }, fetchFn, solvePOW: async () => 1 })
+  const session = { id: null, parentMessageId: null, createdAt: null, messageCount: 0, history: [] }
+  const result = await transport.forwardOnce(session, { model: 'deepseek-chat', prompt: 'p', freshPrompt: 'f' })
+  let expected = ''
+  for (let i = 0; i < 300; i++) expected += String(i % 10)
+  assert.equal(result.content, expected + '-tail')
+})
