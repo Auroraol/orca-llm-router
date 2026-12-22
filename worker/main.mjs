@@ -223,17 +223,27 @@ const CLAUDE_SETTINGS_ENV_KEYS = [
   'ANTHROPIC_DEFAULT_HAIKU_MODEL'
 ]
 
-function writeClaudeSettings(env) {
+function writeClaudeSettings(env, current = config) {
   const settingsEnv = {}
   for (const key of CLAUDE_SETTINGS_ENV_KEYS) {
     if (typeof env[key] === 'string' && env[key] !== '') settingsEnv[key] = env[key]
+  }
+  const modelIds = routerModelIds(current)
+  const document = {
+    apiKeyHelper: '',
+    env: settingsEnv,
+    // Same curated picker as ~/.claude/settings.json: one row per router
+    // model instead of alias pins plus gateway-discovered duplicates.
+    ...(modelIds.length
+      ? { modelPicker: { replaceBuiltInOptions: true, options: modelIds.map((id) => ({ model: id, label: id })) } }
+      : {})
   }
   try {
     mkdirSync(CLAUDE_SETTINGS_DIR, { recursive: true })
     // An empty apiKeyHelper removes any helper the user's own settings define
     // (for example another router's), so Claude Code does not warn about or use
     // it alongside the auth token this plugin injects.
-    writeFileSync(CLAUDE_SETTINGS_FILE, JSON.stringify({ apiKeyHelper: '', env: settingsEnv }, null, 2))
+    writeFileSync(CLAUDE_SETTINGS_FILE, JSON.stringify(document, null, 2))
     return CLAUDE_SETTINGS_FILE
   } catch {
     return null

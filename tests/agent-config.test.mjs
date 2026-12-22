@@ -127,7 +127,7 @@ test('writes provider + model list into agent config files and restores them', (
   assert.equal(existsSync(AGENT_CONFIG_TARGETS.continue.yaml), false)
 })
 
-test('publishes Claude gateway env into ~/.claude/settings.json and restores it', () => {
+test('publishes Claude gateway env and a curated modelPicker into ~/.claude/settings.json and restores it', () => {
   const claude = AGENT_CONFIG_TARGETS.claude.settings
   mkdirSync(join(sandbox, '.claude'), { recursive: true })
   writeFileSync(claude, JSON.stringify({ hooks: { Stop: [] }, env: { ANTHROPIC_BASE_URL: 'https://old.example' } }, null, 2))
@@ -137,10 +137,43 @@ test('publishes Claude gateway env into ~/.claude/settings.json and restores it'
   assert.equal(settings.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:18080')
   assert.equal(settings.env.ANTHROPIC_AUTH_TOKEN, 'orca-router')
   assert.equal(settings.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY, '1')
-  assert.equal(settings.env.ANTHROPIC_MODEL, 'demo/one')
+  // 选择器由 modelPicker 逐项列出路由模型；旧的别名环境变量不再用来“伪造”选项，
+  // 否则同一个模型会同时出现 Custom 行和 From gateway 行。
+  assert.deepEqual(settings.modelPicker, {
+    replaceBuiltInOptions: true,
+    options: [{ model: 'demo/one', label: 'demo/one' }, { model: 'demo/two', label: 'demo/two' }]
+  })
+  assert.equal(settings.env.ANTHROPIC_DEFAULT_MODEL, 'demo/one')
   assert.equal(settings.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'demo/one')
+  assert.equal(settings.env.ANTHROPIC_MODEL, undefined, 'ANTHROPIC_MODEL would add a duplicate Custom model row')
+  assert.equal(settings.env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME, undefined)
   restoreAgentConfigs()
   assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')), { hooks: { Stop: [] }, env: { ANTHROPIC_BASE_URL: 'https://old.example' } })
+})
+
+test('removes alias model pins left by older versions from Claude settings', () => {
+  const claude = AGENT_CONFIG_TARGETS.claude.settings
+  mkdirSync(join(sandbox, '.claude'), { recursive: true })
+  writeFileSync(claude, JSON.stringify({
+    env: {
+      ANTHROPIC_BASE_URL: 'http://127.0.0.1:18080',
+      ANTHROPIC_MODEL: 'old/model',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'old/model',
+      ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: 'Old Model',
+      ANTHROPIC_DEFAULT_FABLE_MODEL_NAME: 'Old Model',
+      KEEP_ME: 'yes'
+    }
+  }, null, 2))
+  writeAgentConfigs(null, { base: 'http://127.0.0.1:18081', token: 'orca-router', modelIds: ['demo/new'] })
+  const settings = JSON.parse(readFileSync(claude, 'utf8'))
+  assert.equal(settings.env.KEEP_ME, 'yes')
+  assert.equal(settings.env.ANTHROPIC_MODEL, undefined)
+  assert.equal(settings.env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME, undefined)
+  assert.equal(settings.env.ANTHROPIC_DEFAULT_FABLE_MODEL_NAME, undefined)
+  assert.equal(settings.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'demo/new')
+  assert.deepEqual(settings.modelPicker.options, [{ model: 'demo/new', label: 'demo/new' }])
+  restoreAgentConfigs()
+  assert.equal(JSON.parse(readFileSync(claude, 'utf8')).env.ANTHROPIC_MODEL, 'old/model')
 })
 
 test('a changed model list refreshes the published config in place', () => {

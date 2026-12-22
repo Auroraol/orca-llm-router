@@ -116,6 +116,28 @@ function applyYaml(path, lines) {
   if (next !== original) { remember(path); atomicWrite(path, next) }
 }
 
+// Env keys older plugin versions wrote into Claude settings to pin the alias
+// slots. They are removed before writing so they cannot add duplicate picker
+// rows beside the curated modelPicker.
+const CLAUDE_LEGACY_MODEL_ENV_KEYS = [
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_DEFAULT_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL_NAME',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL_NAME',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME',
+  'ANTHROPIC_DEFAULT_FABLE_MODEL_NAME',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL_DESCRIPTION',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL_DESCRIPTION',
+  'ANTHROPIC_DEFAULT_FABLE_MODEL_DESCRIPTION',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'ANTHROPIC_DEFAULT_FABLE_MODEL',
+  'ANTHROPIC_SMALL_FAST_MODEL',
+  'CLAUDE_CODE_SUBAGENT_MODEL'
+]
+
 function applyJsonEnv(path, assignments) {
   if (existsSync(path) && !isFile(path)) return
   let existing = {}
@@ -213,32 +235,48 @@ export function writeAgentConfigs(config, { base, token, modelIds = [] } = {}) {
   }))
   written.push('codebuddy')
 
-  // Claude Code (and Orca's structured Claude sessions) discovers the router's
-  // model list from <base>/v1/models when gateway discovery is on. Publish the
-  // gateway env and point the alias slots at a routable model so the default
-  // pick works instead of 404ing on a stale custom model name.
-  applyJsonEnv(targets.claude.settings, [
-    ['ANTHROPIC_BASE_URL', root],
-    ['ANTHROPIC_API_BASE_URL', root],
-    ['CLAUDE_AGENT_API_BASE_URL', root],
-    ['ANTHROPIC_AUTH_TOKEN', token],
-    ['ANTHROPIC_API_KEY', ''],
-    ['CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', '1'],
-    ['CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT', '1'],
-    ...(first ? [
-      ['ANTHROPIC_MODEL', first],
-      ['ANTHROPIC_DEFAULT_OPUS_MODEL', first],
-      ['ANTHROPIC_DEFAULT_OPUS_MODEL_NAME', first],
-      ['ANTHROPIC_DEFAULT_SONNET_MODEL', first],
-      ['ANTHROPIC_DEFAULT_SONNET_MODEL_NAME', first],
-      ['ANTHROPIC_DEFAULT_HAIKU_MODEL', first],
-      ['ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME', first],
-      ['ANTHROPIC_DEFAULT_FABLE_MODEL', first],
-      ['ANTHROPIC_DEFAULT_FABLE_MODEL_NAME', first],
-      ['ANTHROPIC_SMALL_FAST_MODEL', first],
-      ['CLAUDE_CODE_SUBAGENT_MODEL', first]
-    ] : [])
-  ])
+  // Claude Code (and Orca's structured Claude sessions) reads its model
+  // picker from ~/.claude/settings.json. Two kinds of rows used to appear for
+  // the same router model: alias env pins (ANTHROPIC_MODEL /
+  // ANTHROPIC_DEFAULT_*_MODEL) rendered as "Custom Opus model" with a
+  // spaced-out label, and gateway-discovered rows labelled "From gateway" with
+  // the raw router id. Write a Claude `modelPicker` instead: it replaces the
+  // built-in rows with exactly the router catalog (router ids as both value and
+  // label), and the default comes from ANTHROPIC_DEFAULT_MODEL. The alias env
+  // pins stay only as fallbacks for subagents/legacy aliases; with modelPicker
+  // they no longer create picker rows.
+  applyJson(targets.claude.settings, (existing) => {
+    const env = { ...(existing.env && typeof existing.env === 'object' ? existing.env : {}) }
+    // Drop pins written by older versions: ANTHROPIC_MODEL adds a duplicate
+    // "Custom model" row even when modelPicker is set.
+    for (const key of CLAUDE_LEGACY_MODEL_ENV_KEYS) delete env[key]
+    env.ANTHROPIC_BASE_URL = root
+    env.ANTHROPIC_API_BASE_URL = root
+    env.CLAUDE_AGENT_API_BASE_URL = root
+    env.ANTHROPIC_AUTH_TOKEN = token
+    env.ANTHROPIC_API_KEY = ''
+    env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = '1'
+    env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = '1'
+    if (first) {
+      env.ANTHROPIC_DEFAULT_MODEL = first
+      env.ANTHROPIC_DEFAULT_OPUS_MODEL = first
+      env.ANTHROPIC_DEFAULT_SONNET_MODEL = first
+      env.ANTHROPIC_DEFAULT_HAIKU_MODEL = first
+      env.ANTHROPIC_DEFAULT_FABLE_MODEL = first
+      env.ANTHROPIC_SMALL_FAST_MODEL = first
+      env.CLAUDE_CODE_SUBAGENT_MODEL = first
+    }
+    const next = { ...existing, env }
+    if (modelIds.length) {
+      next.modelPicker = {
+        replaceBuiltInOptions: true,
+        options: modelIds.map((id) => ({ model: id, label: id }))
+      }
+    } else {
+      delete next.modelPicker
+    }
+    return next
+  })
   invalidateStaleClaudeGatewayCache(modelIds, root)
   written.push('claude')
 
